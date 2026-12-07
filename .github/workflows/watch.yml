@@ -11,6 +11,9 @@ concurrency:
   group: watcher
   cancel-in-progress: true   # nowe uruchomienie zastępuje stare – zawsze działa jedno
 
+permissions:
+  contents: write   # żeby móc zapisywać zrzuty ekranu w repo
+
 jobs:
   watch:
     runs-on: ubuntu-latest
@@ -29,8 +32,14 @@ jobs:
           key: state-${{ github.run_id }}
           restore-keys: state-
 
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
       - name: Run watcher
         env:
+          SAVE_TO_GIT: "1"
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           RUN_MINUTES: "345"
           INTERVAL_SECONDS: "60"

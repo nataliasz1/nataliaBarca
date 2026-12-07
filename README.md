@@ -6,6 +6,8 @@ i wysyła powiadomienie przez [ntfy](https://ntfy.sh), gdy treść strony się z
 
 - Pierwsze uruchomienie wysyła powiadomienie „uruchomiony” z aktualnym tekstem strony – sprawdź, czy wygląda sensownie.
 - Zmiana zawierająca słowa typu „comprar”, „disponible”, „€”, „dorsal” → priorytet **urgent**.
+- Przy każdej zmianie (i przy starcie) robi zrzut całej strony: przychodzi jako załącznik w powiadomieniu ntfy
+  i jest zapisywany w folderze [`screenshots/`](screenshots/) w tym repo (`..._BILETY.png` = prawdopodobnie bilety).
 - 10 błędów z rzędu → jedno powiadomienie o błędzie.
 
 ## Uruchomienie na GitHub Actions (za darmo)

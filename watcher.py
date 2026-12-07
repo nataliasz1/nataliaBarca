@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.request
@@ -19,23 +20,58 @@ NTFY_SERVER = os.environ.get("NTFY_SERVER", "https://ntfy.sh")
 INTERVAL = int(os.environ.get("INTERVAL_SECONDS", "60"))
 RUN_MINUTES = float(os.environ.get("RUN_MINUTES", "0"))  # 0 = bez końca
 STATE_FILE = Path(os.environ.get("STATE_FILE", "state/state.json"))
+SCREENSHOT_DIR = Path(os.environ.get("SCREENSHOT_DIR", "screenshots"))
+SAVE_TO_GIT = os.environ.get("SAVE_TO_GIT") == "1"  # na GitHub Actions: commituj zrzuty do repo
 ERROR_ALERT_AFTER = 10  # tyle nieudanych prób z rzędu = powiadomienie o błędzie
 
 # Słowa sugerujące, że pojawiły się bilety (jeśli są w nowym tekście -> wysoki priorytet)
 HOT_WORDS = ["comprar", "adquirir", "disponible", "€", "dorsal", "añadir", "seleccionar"]
 
 
-def notify(title: str, message: str, priority: str = "default", tags: str = "") -> None:
+def notify(title: str, message: str, priority: str = "default", tags: str = "", image: Path | None = None) -> None:
     # ntfy przyjmuje tytuł/tagi też jako parametry URL – omija problem z UTF-8 w nagłówkach
     from urllib.parse import urlencode
 
-    qs = urlencode({"title": title, "priority": priority, "tags": tags, "click": URL})
-    req = urllib.request.Request(
-        f"{NTFY_SERVER}/{NTFY_TOPIC}?{qs}",
-        data=message[:3500].encode("utf-8"),
-        method="POST",
-    )
-    urllib.request.urlopen(req, timeout=20).read()
+    params = {"title": title, "priority": priority, "tags": tags, "click": URL}
+    if image:
+        # zrzut ekranu jako załącznik, tekst w parametrze "message"
+        params["message"] = message[:1500]
+        params["filename"] = image.name
+        data, method = image.read_bytes(), "PUT"
+    else:
+        data, method = message[:3500].encode("utf-8"), "POST"
+    req = urllib.request.Request(f"{NTFY_SERVER}/{NTFY_TOPIC}?{urlencode(params)}", data=data, method=method)
+    urllib.request.urlopen(req, timeout=60).read()
+
+
+def take_screenshot(page, label: str) -> Path | None:
+    try:
+        SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+        path = SCREENSHOT_DIR / f"{time.strftime('%Y-%m-%d_%H-%M-%S')}_{label}.png"
+        page.screenshot(path=str(path), full_page=True)
+        print("Zrzut ekranu:", path)
+        return path
+    except Exception as e:  # noqa: BLE001
+        print("Nie udało się zrobić zrzutu:", e, file=sys.stderr)
+        return None
+
+
+def save_to_git(path: Path, msg: str) -> None:
+    if not SAVE_TO_GIT:
+        return
+    try:
+        run = lambda *a: subprocess.run(["git", *a], check=True, capture_output=True, timeout=120)  # noqa: E731
+        run("add", str(path))
+        run("commit", "-m", msg)
+        for _ in range(3):
+            try:
+                run("pull", "--rebase", "-q")
+                run("push", "-q")
+                break
+            except subprocess.CalledProcessError:
+                time.sleep(5)
+    except Exception as e:  # noqa: BLE001
+        print("Nie udało się zapisać zrzutu w repo:", e, file=sys.stderr)
 
 
 def normalize(text: str) -> str:
@@ -98,21 +134,29 @@ def main() -> None:
                 errors = 0
 
                 if "hash" not in state:
+                    shot = take_screenshot(page, "start")
                     notify(
                         "Obserwator biletów BCN uruchomiony",
-                        "Tak teraz wygląda strona (to jest stan bazowy):\n\n" + text[:1500],
+                        "Tak teraz wygląda strona (to jest stan bazowy):\n\n" + text[:1200],
                         tags="eyes",
+                        image=shot,
                     )
+                    if shot:
+                        save_to_git(shot, "Zrzut ekranu: stan bazowy")
                     print("Baseline saved:\n" + text[:1500])
                 elif h != state["hash"]:
                     new = diff_lines(state.get("text", ""), text)
                     hot = any(w in "\n".join(new).lower() for w in HOT_WORDS)
+                    shot = take_screenshot(page, "BILETY" if hot else "zmiana")
                     notify(
                         "🎟️ Zmiana na stronie biletów BCN!" if hot else "Zmiana na stronie biletów BCN",
-                        "Nowe linie:\n" + ("\n".join(new)[:2500] or "(tylko usunięto treść)"),
+                        "Nowe linie:\n" + ("\n".join(new)[:1200] or "(tylko usunięto treść)"),
                         priority="urgent" if hot else "high",
                         tags="rotating_light" if hot else "warning",
+                        image=shot,
                     )
+                    if shot:
+                        save_to_git(shot, "Zrzut ekranu: " + ("możliwe bilety!" if hot else "zmiana na stronie"))
                     print(f"CHANGE detected ({'hot' if hot else 'normal'}):", new[:20])
                 else:
                     print(time.strftime("%H:%M:%S"), "bez zmian")
