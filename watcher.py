@@ -24,8 +24,6 @@ SCREENSHOT_DIR = Path(os.environ.get("SCREENSHOT_DIR", "screenshots"))
 SAVE_TO_GIT = os.environ.get("SAVE_TO_GIT") == "1"  # na GitHub Actions: commituj zrzuty do repo
 ERROR_ALERT_AFTER = 10  # tyle nieudanych prób z rzędu = powiadomienie o błędzie
 
-# Słowa sugerujące, że pojawiły się bilety (jeśli są w nowym tekście -> wysoki priorytet)
-HOT_WORDS = ["comprar", "adquirir", "disponible", "€", "dorsal", "añadir", "seleccionar"]
 
 
 def notify(title: str, message: str, priority: str = "default", tags: str = "", image: Path | None = None) -> None:
@@ -146,7 +144,9 @@ def main() -> None:
                     print("Baseline saved:\n" + text[:1500])
                 elif h != state["hash"]:
                     new = diff_lines(state.get("text", ""), text)
-                    hot = any(w in "\n".join(new).lower() for w in HOT_WORDS)
+                    # pojawiła się JAKAKOLWIEK nowa treść (np. z pustej listy na coś) -> urgent;
+                    # tylko usunięcie treści -> zwykły alert
+                    hot = bool(new)
                     shot = take_screenshot(page, "BILETY" if hot else "zmiana")
                     notify(
                         "🎟️ Zmiana na stronie biletów BCN!" if hot else "Zmiana na stronie biletów BCN",

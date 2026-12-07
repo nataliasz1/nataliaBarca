@@ -5,9 +5,10 @@ i wysyła powiadomienie przez [ntfy](https://ntfy.sh), gdy treść strony się z
 (np. pojawi się numer do odkupienia).
 
 - Pierwsze uruchomienie wysyła powiadomienie „uruchomiony” z aktualnym tekstem strony – sprawdź, czy wygląda sensownie.
-- Zmiana zawierająca słowa typu „comprar”, „disponible”, „€”, „dorsal” → priorytet **urgent**.
+- Każda zmiana, w której pojawia się nowa treść (np. z pustej listy na cokolwiek) → priorytet **urgent**.
+  Zmiana, w której treść tylko znika → zwykły alert (priorytet high).
 - Przy każdej zmianie (i przy starcie) robi zrzut całej strony: przychodzi jako załącznik w powiadomieniu ntfy
-  i jest zapisywany w folderze [`screenshots/`](screenshots/) w tym repo (`..._BILETY.png` = prawdopodobnie bilety).
+  i jest zapisywany w folderze [`screenshots/`](screenshots/) w tym repo (`..._BILETY.png` = pojawiła się nowa treść).
 - 10 błędów z rzędu → jedno powiadomienie o błędzie.
 
 ## Uruchomienie na GitHub Actions (za darmo)
