@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -124,6 +125,11 @@ def diff_lines(old: str, new: str) -> list[str]:
 
 
 def main() -> None:
+    # GitHub przy anulowaniu wysyła SIGINT/SIGTERM – zamieniamy na wyjątek, żeby zapisać log przed wyjściem
+    def _stop(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, _stop)
+
     state = load_state()
     deadline = time.time() + RUN_MINUTES * 60 if RUN_MINUTES else None
     errors = 0
@@ -140,68 +146,75 @@ def main() -> None:
         page = ctx.new_page()
         checks = 0
 
-        while deadline is None or time.time() < deadline:
-            started = time.time()
-            try:
-                text = fetch_text(page)
-                h = hashlib.sha256(text.encode()).hexdigest()
-                errors = 0
+        try:
+            while deadline is None or time.time() < deadline:
+                started = time.time()
+                try:
+                    text = fetch_text(page)
+                    h = hashlib.sha256(text.encode()).hexdigest()
+                    errors = 0
 
-                if "hash" not in state:
-                    shot = take_screenshot(page, "start")
-                    notify(
-                        "Obserwator biletów BCN uruchomiony",
-                        "Tak teraz wygląda strona (to jest stan bazowy):\n\n" + text[:1200],
-                        tags="eyes",
-                        image=shot,
-                    )
-                    save_to_git([shot, log("START – zapisano stan bazowy")], "Zrzut ekranu: stan bazowy")
-                    print(text[:1500])
-                elif h != state["hash"]:
-                    new = diff_lines(state.get("text", ""), text)
-                    # pojawiła się JAKAKOLWIEK nowa treść (np. z pustej listy na coś) -> urgent;
-                    # tylko usunięcie treści -> zwykły alert
-                    hot = bool(new)
-                    shot = take_screenshot(page, "BILETY" if hot else "zmiana")
-                    notify(
-                        "🎟️ Zmiana na stronie biletów BCN!" if hot else "Zmiana na stronie biletów BCN",
-                        "Nowe linie:\n" + ("\n".join(new)[:1200] or "(tylko usunięto treść)"),
-                        priority="urgent" if hot else "high",
-                        tags="rotating_light" if hot else "warning",
-                        image=shot,
-                    )
-                    summary = "; ".join(new)[:200] or "usunięto treść"
-                    logfile = log(("ZMIANA – NOWA TREŚĆ: " if hot else "ZMIANA – ") + summary)
-                    save_to_git([shot, logfile], "Zrzut ekranu: " + ("nowa treść na stronie!" if hot else "zmiana na stronie"))
-                else:
-                    log("bez zmian")
+                    if "hash" not in state:
+                        shot = take_screenshot(page, "start")
+                        notify(
+                            "Obserwator biletów BCN uruchomiony",
+                            "Tak teraz wygląda strona (to jest stan bazowy):\n\n" + text[:1200],
+                            tags="eyes",
+                            image=shot,
+                        )
+                        save_to_git([shot, log("START – zapisano stan bazowy")], "Zrzut ekranu: stan bazowy")
+                        print(text[:1500])
+                    elif h != state["hash"]:
+                        new = diff_lines(state.get("text", ""), text)
+                        # pojawiła się JAKAKOLWIEK nowa treść (np. z pustej listy na coś) -> urgent;
+                        # tylko usunięcie treści -> zwykły alert
+                        hot = bool(new)
+                        shot = take_screenshot(page, "BILETY" if hot else "zmiana")
+                        notify(
+                            "🎟️ Zmiana na stronie biletów BCN!" if hot else "Zmiana na stronie biletów BCN",
+                            "Nowe linie:\n" + ("\n".join(new)[:1200] or "(tylko usunięto treść)"),
+                            priority="urgent" if hot else "high",
+                            tags="rotating_light" if hot else "warning",
+                            image=shot,
+                        )
+                        summary = "; ".join(new)[:200] or "usunięto treść"
+                        logfile = log(("ZMIANA – NOWA TREŚĆ: " if hot else "ZMIANA – ") + summary)
+                        save_to_git([shot, logfile], "Zrzut ekranu: " + ("nowa treść na stronie!" if hot else "zmiana na stronie"))
+                    else:
+                        log("bez zmian")
 
-                state.update(hash=h, text=text, error_alert_sent=False)
-                save_state(state)
-            except Exception as e:  # noqa: BLE001
-                errors += 1
-                log(f"BŁĄD ({errors} z rzędu): {str(e).splitlines()[0][:150]}")
-                if errors >= ERROR_ALERT_AFTER and not state.get("error_alert_sent"):
+                    state.update(hash=h, text=text, error_alert_sent=False)
+                    save_state(state)
+                except Exception as e:  # noqa: BLE001
+                    errors += 1
+                    log(f"BŁĄD ({errors} z rzędu): {str(e).splitlines()[0][:150]}")
+                    if errors >= ERROR_ALERT_AFTER and not state.get("error_alert_sent"):
+                        try:
+                            notify("Obserwator biletów BCN: błąd", f"{errors} nieudanych prób z rzędu:\n{e}", tags="x")
+                            state["error_alert_sent"] = True
+                            save_state(state)
+                        except Exception:
+                            pass
                     try:
-                        notify("Obserwator biletów BCN: błąd", f"{errors} nieudanych prób z rzędu:\n{e}", tags="x")
-                        state["error_alert_sent"] = True
-                        save_state(state)
+                        page.close()
                     except Exception:
                         pass
-                try:
-                    page.close()
-                except Exception:
-                    pass
-                page = ctx.new_page()
+                    page = ctx.new_page()
 
-            checks += 1
-            if checks % LOG_PUSH_EVERY == 0:
-                save_to_git(sorted(LOG_DIR.glob("*.log"))[-2:], "Log sprawdzeń")
+                checks += 1
+                if checks % LOG_PUSH_EVERY == 0:
+                    save_to_git(sorted(LOG_DIR.glob("*.log"))[-2:], "Log sprawdzeń")
 
-            time.sleep(max(0, INTERVAL - (time.time() - started)))
+                time.sleep(max(0, INTERVAL - (time.time() - started)))
 
-        save_to_git(sorted(LOG_DIR.glob("*.log"))[-2:], "Log sprawdzeń")
-        browser.close()
+        except KeyboardInterrupt:
+            log("przerwano (zastąpione nowym uruchomieniem)")
+        finally:
+            save_to_git(sorted(LOG_DIR.glob("*.log"))[-2:], "Log sprawdzeń")
+            try:
+                browser.close()
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":
