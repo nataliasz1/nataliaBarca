@@ -22,6 +22,8 @@ RUN_MINUTES = float(os.environ.get("RUN_MINUTES", "0"))  # 0 = bez końca
 STATE_FILE = Path(os.environ.get("STATE_FILE", "state/state.json"))
 SCREENSHOT_DIR = Path(os.environ.get("SCREENSHOT_DIR", "screenshots"))
 SAVE_TO_GIT = os.environ.get("SAVE_TO_GIT") == "1"  # na GitHub Actions: commituj zrzuty do repo
+LOG_DIR = Path(os.environ.get("LOG_DIR", "logs"))
+LOG_PUSH_EVERY = int(os.environ.get("LOG_PUSH_EVERY", "60"))  # co ile sprawdzeń wypchnąć log do repo
 ERROR_ALERT_AFTER = 10  # tyle nieudanych prób z rzędu = powiadomienie o błędzie
 
 
@@ -54,12 +56,14 @@ def take_screenshot(page, label: str) -> Path | None:
         return None
 
 
-def save_to_git(path: Path, msg: str) -> None:
+def save_to_git(paths: list[Path], msg: str) -> None:
     if not SAVE_TO_GIT:
         return
     try:
         run = lambda *a: subprocess.run(["git", *a], check=True, capture_output=True, timeout=120)  # noqa: E731
-        run("add", str(path))
+        run("add", *[str(p) for p in paths if p and p.exists()])
+        if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode == 0:
+            return  # nic nowego
         run("commit", "-m", msg)
         for _ in range(3):
             try:
@@ -69,7 +73,18 @@ def save_to_git(path: Path, msg: str) -> None:
             except subprocess.CalledProcessError:
                 time.sleep(5)
     except Exception as e:  # noqa: BLE001
-        print("Nie udało się zapisać zrzutu w repo:", e, file=sys.stderr)
+        print("Nie udało się zapisać w repo:", e, file=sys.stderr)
+
+
+def log(status: str) -> Path:
+    """Dopisuje linię do dziennego logu, np. logs/2026-12-08.log: '2026-12-08 14:03:01 | bez zmian'."""
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    path = LOG_DIR / f"{time.strftime('%Y-%m-%d')}.log"
+    line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} | {status}"
+    with path.open("a", encoding="utf-8") as f:
+        f.write(line + "\n")
+    print(line, flush=True)
+    return path
 
 
 def normalize(text: str) -> str:
@@ -123,6 +138,7 @@ def main() -> None:
             ),
         )
         page = ctx.new_page()
+        checks = 0
 
         while deadline is None or time.time() < deadline:
             started = time.time()
@@ -139,9 +155,8 @@ def main() -> None:
                         tags="eyes",
                         image=shot,
                     )
-                    if shot:
-                        save_to_git(shot, "Zrzut ekranu: stan bazowy")
-                    print("Baseline saved:\n" + text[:1500])
+                    save_to_git([shot, log("START – zapisano stan bazowy")], "Zrzut ekranu: stan bazowy")
+                    print(text[:1500])
                 elif h != state["hash"]:
                     new = diff_lines(state.get("text", ""), text)
                     # pojawiła się JAKAKOLWIEK nowa treść (np. z pustej listy na coś) -> urgent;
@@ -155,17 +170,17 @@ def main() -> None:
                         tags="rotating_light" if hot else "warning",
                         image=shot,
                     )
-                    if shot:
-                        save_to_git(shot, "Zrzut ekranu: " + ("możliwe bilety!" if hot else "zmiana na stronie"))
-                    print(f"CHANGE detected ({'hot' if hot else 'normal'}):", new[:20])
+                    summary = "; ".join(new)[:200] or "usunięto treść"
+                    logfile = log(("ZMIANA – NOWA TREŚĆ: " if hot else "ZMIANA – ") + summary)
+                    save_to_git([shot, logfile], "Zrzut ekranu: " + ("nowa treść na stronie!" if hot else "zmiana na stronie"))
                 else:
-                    print(time.strftime("%H:%M:%S"), "bez zmian")
+                    log("bez zmian")
 
                 state.update(hash=h, text=text, error_alert_sent=False)
                 save_state(state)
             except Exception as e:  # noqa: BLE001
                 errors += 1
-                print(f"Błąd ({errors}): {e}", file=sys.stderr)
+                log(f"BŁĄD ({errors} z rzędu): {str(e).splitlines()[0][:150]}")
                 if errors >= ERROR_ALERT_AFTER and not state.get("error_alert_sent"):
                     try:
                         notify("Obserwator biletów BCN: błąd", f"{errors} nieudanych prób z rzędu:\n{e}", tags="x")
@@ -179,8 +194,13 @@ def main() -> None:
                     pass
                 page = ctx.new_page()
 
+            checks += 1
+            if checks % LOG_PUSH_EVERY == 0:
+                save_to_git(sorted(LOG_DIR.glob("*.log"))[-2:], "Log sprawdzeń")
+
             time.sleep(max(0, INTERVAL - (time.time() - started)))
 
+        save_to_git(sorted(LOG_DIR.glob("*.log"))[-2:], "Log sprawdzeń")
         browser.close()
 
 

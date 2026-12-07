@@ -40,6 +40,7 @@ jobs:
       - name: Run watcher
         env:
           SAVE_TO_GIT: "1"
+          TZ: Europe/Warsaw
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           RUN_MINUTES: "345"
           INTERVAL_SECONDS: "60"
