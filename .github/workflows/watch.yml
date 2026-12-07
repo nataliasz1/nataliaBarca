@@ -1,0 +1,44 @@
+name: Watch tickets
+
+on:
+  schedule:
+    # GitHub pozwala na cron min. co 5 min i często go opóźnia, więc
+    # każde uruchomienie kręci pętlę co 60 s przez ~5h45m, a nowe startuje co 5 h.
+    - cron: "0 */5 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: watcher
+  cancel-in-progress: true   # nowe uruchomienie zastępuje stare – zawsze działa jedno
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt && playwright install --with-deps chromium
+
+      - name: Restore state
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: state-${{ github.run_id }}
+          restore-keys: state-
+
+      - name: Run watcher
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          RUN_MINUTES: "345"
+          INTERVAL_SECONDS: "60"
+        run: python watcher.py
+
+      - name: Save state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: state-${{ github.run_id }}

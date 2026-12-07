@@ -1,0 +1,24 @@
+# bcn-ticket-watcher
+
+Co minutę sprawdza stronę transferu numerów na Hyundai Mitja Marató Barcelona 2027
+i wysyła powiadomienie przez [ntfy](https://ntfy.sh), gdy treść strony się zmieni
+(np. pojawi się numer do odkupienia).
+
+- Pierwsze uruchomienie wysyła powiadomienie „uruchomiony” z aktualnym tekstem strony – sprawdź, czy wygląda sensownie.
+- Zmiana zawierająca słowa typu „comprar”, „disponible”, „€”, „dorsal” → priorytet **urgent**.
+- 10 błędów z rzędu → jedno powiadomienie o błędzie.
+
+## Uruchomienie na GitHub Actions (za darmo)
+
+1. Repo musi być **publiczne** (prywatne ma limit 2000 min/mies., a to zużywa ~43 000).
+2. Settings → Secrets and variables → Actions → New repository secret:
+   `NTFY_TOPIC` = nazwa Twojego tematu ntfy (temat jest w sekrecie, więc nie widać go w publicznym repo).
+3. Zakładka Actions → „Watch tickets” → **Run workflow** (pierwsze uruchomienie ręcznie).
+   Dalej odpala się samo co 5 h i każdy przebieg sprawdza co 60 s.
+
+## Lokalnie
+
+```bash
+pip install -r requirements.txt && playwright install chromium
+NTFY_TOPIC=twoj-temat python watcher.py
+```

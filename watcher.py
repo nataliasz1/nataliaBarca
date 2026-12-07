@@ -1,0 +1,144 @@
+"""Sprawdza co minutę stronę transferu numerów startowych i wysyła powiadomienie ntfy, gdy coś się zmieni."""
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+URL = os.environ.get(
+    "WATCH_URL",
+    "https://inscripciones.rpmsports.es/es/evento/hyundai-mitja-marato-barcelona-by-brooks-2027/transfer-registration",
+)
+NTFY_TOPIC = os.environ["NTFY_TOPIC"]
+NTFY_SERVER = os.environ.get("NTFY_SERVER", "https://ntfy.sh")
+INTERVAL = int(os.environ.get("INTERVAL_SECONDS", "60"))
+RUN_MINUTES = float(os.environ.get("RUN_MINUTES", "0"))  # 0 = bez końca
+STATE_FILE = Path(os.environ.get("STATE_FILE", "state/state.json"))
+ERROR_ALERT_AFTER = 10  # tyle nieudanych prób z rzędu = powiadomienie o błędzie
+
+# Słowa sugerujące, że pojawiły się bilety (jeśli są w nowym tekście -> wysoki priorytet)
+HOT_WORDS = ["comprar", "adquirir", "disponible", "€", "dorsal", "añadir", "seleccionar"]
+
+
+def notify(title: str, message: str, priority: str = "default", tags: str = "") -> None:
+    # ntfy przyjmuje tytuł/tagi też jako parametry URL – omija problem z UTF-8 w nagłówkach
+    from urllib.parse import urlencode
+
+    qs = urlencode({"title": title, "priority": priority, "tags": tags, "click": URL})
+    req = urllib.request.Request(
+        f"{NTFY_SERVER}/{NTFY_TOPIC}?{qs}",
+        data=message[:3500].encode("utf-8"),
+        method="POST",
+    )
+    urllib.request.urlopen(req, timeout=20).read()
+
+
+def normalize(text: str) -> str:
+    lines = [re.sub(r"\s+", " ", l).strip() for l in text.splitlines()]
+    return "\n".join(l for l in lines if l)
+
+
+def fetch_text(page) -> str:
+    page.goto(URL, wait_until="networkidle", timeout=60_000)
+    # zamknij ewentualny baner cookies, żeby nie zaśmiecał tekstu
+    for label in ("Aceptar", "Accept", "Acepto"):
+        try:
+            page.get_by_role("button", name=label).first.click(timeout=1500)
+            break
+        except Exception:
+            pass
+    main = page.locator("main")
+    text = main.inner_text() if main.count() else page.locator("body").inner_text()
+    return normalize(text)
+
+
+def load_state() -> dict:
+    try:
+        return json.loads(STATE_FILE.read_text())
+    except Exception:
+        return {}
+
+
+def save_state(state: dict) -> None:
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False))
+
+
+def diff_lines(old: str, new: str) -> list[str]:
+    old_set = set(old.splitlines())
+    return [l for l in new.splitlines() if l not in old_set]
+
+
+def main() -> None:
+    state = load_state()
+    deadline = time.time() + RUN_MINUTES * 60 if RUN_MINUTES else None
+    errors = 0
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context(
+            locale="es-ES",
+            user_agent=(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+            ),
+        )
+        page = ctx.new_page()
+
+        while deadline is None or time.time() < deadline:
+            started = time.time()
+            try:
+                text = fetch_text(page)
+                h = hashlib.sha256(text.encode()).hexdigest()
+                errors = 0
+
+                if "hash" not in state:
+                    notify(
+                        "Obserwator biletów BCN uruchomiony",
+                        "Tak teraz wygląda strona (to jest stan bazowy):\n\n" + text[:1500],
+                        tags="eyes",
+                    )
+                    print("Baseline saved:\n" + text[:1500])
+                elif h != state["hash"]:
+                    new = diff_lines(state.get("text", ""), text)
+                    hot = any(w in "\n".join(new).lower() for w in HOT_WORDS)
+                    notify(
+                        "🎟️ Zmiana na stronie biletów BCN!" if hot else "Zmiana na stronie biletów BCN",
+                        "Nowe linie:\n" + ("\n".join(new)[:2500] or "(tylko usunięto treść)"),
+                        priority="urgent" if hot else "high",
+                        tags="rotating_light" if hot else "warning",
+                    )
+                    print(f"CHANGE detected ({'hot' if hot else 'normal'}):", new[:20])
+                else:
+                    print(time.strftime("%H:%M:%S"), "bez zmian")
+
+                state.update(hash=h, text=text, error_alert_sent=False)
+                save_state(state)
+            except Exception as e:  # noqa: BLE001
+                errors += 1
+                print(f"Błąd ({errors}): {e}", file=sys.stderr)
+                if errors >= ERROR_ALERT_AFTER and not state.get("error_alert_sent"):
+                    try:
+                        notify("Obserwator biletów BCN: błąd", f"{errors} nieudanych prób z rzędu:\n{e}", tags="x")
+                        state["error_alert_sent"] = True
+                        save_state(state)
+                    except Exception:
+                        pass
+                try:
+                    page.close()
+                except Exception:
+                    pass
+                page = ctx.new_page()
+
+            time.sleep(max(0, INTERVAL - (time.time() - started)))
+
+        browser.close()
+
+
+if __name__ == "__main__":
+    main()
