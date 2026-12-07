@@ -80,7 +80,7 @@ def main() -> None:
     errors = 0
 
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = p.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH") or None)
         ctx = browser.new_context(
             locale="es-ES",
             user_agent=(
