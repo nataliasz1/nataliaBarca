@@ -10,7 +10,7 @@ i wysyła powiadomienie przez [ntfy](https://ntfy.sh), gdy treść strony się z
 - Przy każdej zmianie (i przy starcie) robi zrzut całej strony: przychodzi jako załącznik w powiadomieniu ntfy
   i jest zapisywany w folderze [`screenshots/`](screenshots/) w tym repo (`..._BILETY.png` = pojawiła się nowa treść).
 - Każde sprawdzenie jest zapisywane w dziennym logu [`logs/RRRR-MM-DD.log`](logs/) (czas polski), np.
-  `2026-12-08 14:03:01 | bez zmian`. Log trafia do repo co godzinę oraz od razu przy każdej zmianie.
+  `2026-12-08 14:03:01 | bez zmian`. Log i status trafiają do repo co minutę oraz od razu przy każdej zmianie.
 - 10 błędów z rzędu → jedno powiadomienie o błędzie.
 
 ## Uruchomienie na GitHub Actions (za darmo)

@@ -1,3 +1,4 @@
 {
-  "rewrites": [{ "source": "/", "destination": "/api/status" }]
+  "rewrites": [{ "source": "/", "destination": "/api/status" }],
+  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- ."
 }

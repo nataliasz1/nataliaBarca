@@ -44,7 +44,7 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           RUN_MINUTES: "345"
           INTERVAL_SECONDS: "15"
-          LOG_PUSH_EVERY: "240"   # log do repo co ~godzinę (240 × 15 s)
+          LOG_PUSH_EVERY: "4"   # status + log do repo co ~minutę (4 × 15 s)
         run: python watcher.py
 
       - name: Save state
