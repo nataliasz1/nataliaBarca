@@ -21,6 +21,11 @@ NTFY_SERVER = os.environ.get("NTFY_SERVER", "https://ntfy.sh")
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 TELEGRAM_API = os.environ.get("TELEGRAM_API", "https://api.telegram.org")
+# WhatsApp / Messenger przez CallMeBot (https://www.callmebot.com) – tylko tekst
+WHATSAPP_PHONE = os.environ.get("WHATSAPP_PHONE", "")  # np. +48600123456
+WHATSAPP_APIKEY = os.environ.get("WHATSAPP_APIKEY", "")
+MESSENGER_APIKEY = os.environ.get("MESSENGER_APIKEY", "")
+CALLMEBOT_API = os.environ.get("CALLMEBOT_API", "https://api.callmebot.com")
 INTERVAL = int(os.environ.get("INTERVAL_SECONDS", "60"))
 RUN_MINUTES = float(os.environ.get("RUN_MINUTES", "0"))  # 0 = bez końca
 STATE_FILE = Path(os.environ.get("STATE_FILE", "state/state.json"))
@@ -85,6 +90,16 @@ def _telegram(title: str, message: str, image: Path | None) -> None:
     urllib.request.urlopen(req, timeout=30).read()
 
 
+def _callmebot(path: str, params: dict) -> None:
+    from urllib.parse import urlencode
+
+    with urllib.request.urlopen(f"{CALLMEBOT_API}/{path}?{urlencode(params)}", timeout=60) as r:
+        body = r.read().decode("utf-8", "ignore")
+    # CallMeBot zwraca 200 także przy części błędów – sprawdzamy treść
+    if any(w in body.lower() for w in ("error", "invalid", "not valid", "apikey is not")):
+        raise RuntimeError(body[:200])
+
+
 def notify(title: str, message: str, priority: str = "default", tags: str = "", image: Path | None = None) -> None:
     """Wysyła powiadomienie wszystkimi skonfigurowanymi kanałami. Błąd tylko gdy żaden nie zadziałał."""
     channels = []
@@ -92,8 +107,15 @@ def notify(title: str, message: str, priority: str = "default", tags: str = "", 
         channels.append(("ntfy", lambda: _ntfy(title, message, priority, tags, image)))
     if TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID:
         channels.append(("telegram", lambda: _telegram(title, message, image)))
+    text = f"{title}\n\n{message[:700]}\n\n{URL}"
+    if WHATSAPP_PHONE and WHATSAPP_APIKEY:
+        channels.append(("whatsapp", lambda: _callmebot(
+            "whatsapp.php", {"phone": WHATSAPP_PHONE, "text": text, "apikey": WHATSAPP_APIKEY})))
+    if MESSENGER_APIKEY:
+        channels.append(("messenger", lambda: _callmebot(
+            "facebook/send.php", {"apikey": MESSENGER_APIKEY, "text": text})))
     if not channels:
-        raise RuntimeError("Brak skonfigurowanych powiadomień (NTFY_TOPIC lub TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID)")
+        raise RuntimeError("Brak skonfigurowanych powiadomień (NTFY_TOPIC / Telegram / WhatsApp / Messenger)")
     errors = []
     for name, send in channels:
         try:

@@ -18,10 +18,13 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          WHATSAPP_PHONE: ${{ secrets.WHATSAPP_PHONE }}
+          WHATSAPP_APIKEY: ${{ secrets.WHATSAPP_APIKEY }}
+          MESSENGER_APIKEY: ${{ secrets.MESSENGER_APIKEY }}
         run: |
           python -c "
           import watcher
-          print('ntfy:', bool(watcher.NTFY_TOPIC), '| telegram:', bool(watcher.TELEGRAM_BOT_TOKEN and watcher.TELEGRAM_CHAT_ID))
+          print('ntfy:', bool(watcher.NTFY_TOPIC), '| telegram:', bool(watcher.TELEGRAM_BOT_TOKEN and watcher.TELEGRAM_CHAT_ID), '| whatsapp:', bool(watcher.WHATSAPP_PHONE and watcher.WHATSAPP_APIKEY), '| messenger:', bool(watcher.MESSENGER_APIKEY))
           watcher.notify('🧪 Test powiadomienia BCN', 'Jeśli to widzisz, powiadomienia działają.', priority='urgent', tags='test_tube')
           print('Wysłano')
           "

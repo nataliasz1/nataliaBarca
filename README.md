@@ -31,6 +31,19 @@ i wysyła powiadomienie przez [ntfy](https://ntfy.sh), gdy treść strony się z
 
 Powiadomienia idą wszystkimi skonfigurowanymi kanałami naraz.
 
+## WhatsApp / Messenger (przez CallMeBot, tylko tekst)
+
+Darmowa usługa https://www.callmebot.com – aktualny numer bota i instrukcje są na ich stronie.
+
+**WhatsApp:** dodaj numer bota CallMeBot do kontaktów, wyślij mu na WhatsAppie
+`I allow callmebot to send me messages` – odpisze Twoim **apikey**.
+Sekrety repo: `WHATSAPP_PHONE` (Twój numer z kierunkowym, np. `+48600123456`) i `WHATSAPP_APIKEY`.
+
+**Messenger:** napisz do CallMeBot na Messengerze (link na ich stronie) `create apikey` – odpisze **apikey**.
+Sekret repo: `MESSENGER_APIKEY`.
+
+Sprawdź: Actions → **Test notification** → Run workflow.
+
 ## Lokalnie
 
 ```bash

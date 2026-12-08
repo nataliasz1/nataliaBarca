@@ -44,6 +44,9 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          WHATSAPP_PHONE: ${{ secrets.WHATSAPP_PHONE }}
+          WHATSAPP_APIKEY: ${{ secrets.WHATSAPP_APIKEY }}
+          MESSENGER_APIKEY: ${{ secrets.MESSENGER_APIKEY }}
           RUN_MINUTES: "345"
           INTERVAL_SECONDS: "15"
           LOG_PUSH_EVERY: "4"   # status + log do repo co ~minutę (4 × 15 s)
