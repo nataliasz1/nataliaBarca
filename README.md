@@ -21,6 +21,16 @@ i wysyła powiadomienie przez [ntfy](https://ntfy.sh), gdy treść strony się z
 3. Zakładka Actions → „Watch tickets” → **Run workflow** (pierwsze uruchomienie ręcznie).
    Dalej odpala się samo co 5 h i każdy przebieg sprawdza co 15 s.
 
+## Telegram (drugi, bardziej niezawodny kanał)
+
+1. W Telegramie napisz do **@BotFather** → `/newbot` → podaj nazwę → dostaniesz **token** (np. `123456:ABC...`).
+2. Napisz cokolwiek do swojego nowego bota (inaczej bot nie może do Ciebie pisać).
+3. Otwórz `https://api.telegram.org/bot<TOKEN>/getUpdates` – w odpowiedzi znajdź `"chat":{"id":...}` – to **chat id**.
+4. Dodaj sekrety repo: `TELEGRAM_BOT_TOKEN` i `TELEGRAM_CHAT_ID`.
+5. Actions → **Test notification** → Run workflow – powinno przyjść na ntfy i na Telegram.
+
+Powiadomienia idą wszystkimi skonfigurowanymi kanałami naraz.
+
 ## Lokalnie
 
 ```bash

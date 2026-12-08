@@ -16,8 +16,11 @@ URL = os.environ.get(
     "WATCH_URL",
     "https://inscripciones.rpmsports.es/es/evento/hyundai-mitja-marato-barcelona-by-brooks-2027/transfer-registration",
 )
-NTFY_TOPIC = os.environ["NTFY_TOPIC"]
+NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "")
 NTFY_SERVER = os.environ.get("NTFY_SERVER", "https://ntfy.sh")
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
+TELEGRAM_API = os.environ.get("TELEGRAM_API", "https://api.telegram.org")
 INTERVAL = int(os.environ.get("INTERVAL_SECONDS", "60"))
 RUN_MINUTES = float(os.environ.get("RUN_MINUTES", "0"))  # 0 = bez końca
 STATE_FILE = Path(os.environ.get("STATE_FILE", "state/state.json"))
@@ -30,20 +33,76 @@ ERROR_ALERT_AFTER = 10  # tyle nieudanych prób z rzędu = powiadomienie o błę
 
 
 
-def notify(title: str, message: str, priority: str = "default", tags: str = "", image: Path | None = None) -> None:
-    # ntfy przyjmuje tytuł/tagi też jako parametry URL – omija problem z UTF-8 w nagłówkach
+def _ntfy(title: str, message: str, priority: str, tags: str, image: Path | None) -> None:
     from urllib.parse import urlencode
 
-    params = {"title": title, "priority": priority, "tags": tags, "click": URL}
+    base = f"{NTFY_SERVER}/{NTFY_TOPIC}"
+    # 1) sam tekst – najszybszy i najpewniejszy w dostarczeniu
+    qs = urlencode({"title": title, "priority": priority, "tags": tags, "click": URL})
+    urllib.request.urlopen(
+        urllib.request.Request(f"{base}?{qs}", data=message[:3500].encode("utf-8"), method="POST"), timeout=30
+    ).read()
+    # 2) zrzut ekranu osobno (błąd tutaj nie psuje alertu)
     if image:
-        # zrzut ekranu jako załącznik, tekst w parametrze "message"
-        params["message"] = message[:1500]
-        params["filename"] = image.name
-        data, method = image.read_bytes(), "PUT"
-    else:
-        data, method = message[:3500].encode("utf-8"), "POST"
-    req = urllib.request.Request(f"{NTFY_SERVER}/{NTFY_TOPIC}?{urlencode(params)}", data=data, method=method)
-    urllib.request.urlopen(req, timeout=60).read()
+        try:
+            qs = urlencode({"title": "Zrzut ekranu: " + title, "filename": image.name, "click": URL, "priority": "default"})
+            urllib.request.urlopen(
+                urllib.request.Request(f"{base}?{qs}", data=image.read_bytes(), method="PUT"), timeout=60
+            ).read()
+        except Exception as e:  # noqa: BLE001
+            print("ntfy: nie udało się wysłać zrzutu:", e, file=sys.stderr)
+
+
+def _telegram(title: str, message: str, image: Path | None) -> None:
+    import uuid
+
+    api = f"{TELEGRAM_API}/bot{TELEGRAM_BOT_TOKEN}"
+    text = f"{title}\n\n{message}\n\n{URL}"
+    if image:
+        try:
+            boundary = uuid.uuid4().hex
+            parts = []
+            for name, value in (("chat_id", TELEGRAM_CHAT_ID), ("caption", text[:1000])):
+                parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
+            parts.append(
+                f'--{boundary}\r\nContent-Disposition: form-data; name="photo"; filename="{image.name}"\r\n'
+                f"Content-Type: image/png\r\n\r\n".encode() + image.read_bytes() + b"\r\n"
+            )
+            parts.append(f"--{boundary}--\r\n".encode())
+            req = urllib.request.Request(
+                f"{api}/sendPhoto", data=b"".join(parts), method="POST",
+                headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+            )
+            urllib.request.urlopen(req, timeout=60).read()
+            return
+        except Exception as e:  # noqa: BLE001
+            print("Telegram: nie udało się wysłać zdjęcia, wysyłam sam tekst:", e, file=sys.stderr)
+    req = urllib.request.Request(
+        f"{api}/sendMessage", method="POST",
+        data=json.dumps({"chat_id": TELEGRAM_CHAT_ID, "text": text[:4000]}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    urllib.request.urlopen(req, timeout=30).read()
+
+
+def notify(title: str, message: str, priority: str = "default", tags: str = "", image: Path | None = None) -> None:
+    """Wysyła powiadomienie wszystkimi skonfigurowanymi kanałami. Błąd tylko gdy żaden nie zadziałał."""
+    channels = []
+    if NTFY_TOPIC:
+        channels.append(("ntfy", lambda: _ntfy(title, message, priority, tags, image)))
+    if TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID:
+        channels.append(("telegram", lambda: _telegram(title, message, image)))
+    if not channels:
+        raise RuntimeError("Brak skonfigurowanych powiadomień (NTFY_TOPIC lub TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID)")
+    errors = []
+    for name, send in channels:
+        try:
+            send()
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{name}: {e}")
+            print(f"Powiadomienie {name} nie wyszło: {e}", file=sys.stderr)
+    if len(errors) == len(channels):
+        raise RuntimeError("; ".join(errors))
 
 
 def take_screenshot(page, label: str) -> Path | None:

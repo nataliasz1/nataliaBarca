@@ -42,6 +42,8 @@ jobs:
           SAVE_TO_GIT: "1"
           TZ: Europe/Warsaw
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           RUN_MINUTES: "345"
           INTERVAL_SECONDS: "15"
           LOG_PUSH_EVERY: "4"   # status + log do repo co ~minutę (4 × 15 s)
