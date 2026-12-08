@@ -25,6 +25,7 @@ SCREENSHOT_DIR = Path(os.environ.get("SCREENSHOT_DIR", "screenshots"))
 SAVE_TO_GIT = os.environ.get("SAVE_TO_GIT") == "1"  # na GitHub Actions: commituj zrzuty do repo
 LOG_DIR = Path(os.environ.get("LOG_DIR", "logs"))
 LOG_PUSH_EVERY = int(os.environ.get("LOG_PUSH_EVERY", "60"))  # co ile sprawdzeń wypchnąć log do repo
+STATUS_FILE = Path(os.environ.get("STATUS_FILE", "status.json"))  # czytany przez stronę na Vercelu
 ERROR_ALERT_AFTER = 10  # tyle nieudanych prób z rzędu = powiadomienie o błędzie
 
 
@@ -88,6 +89,19 @@ def log(status: str) -> Path:
     return path
 
 
+def write_status(status: dict, **changes) -> None:
+    """Aktualizuje status.json – to, co pokazuje strona statusu na Vercelu."""
+    status.update(changes, last_checked=time.strftime("%Y-%m-%d %H:%M:%S"), url=URL)
+    STATUS_FILE.write_text(json.dumps(status, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def load_status() -> dict:
+    try:
+        return json.loads(STATUS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {"tickets_available": False, "changed_at": None, "new_lines": []}
+
+
 def normalize(text: str) -> str:
     lines = [re.sub(r"\s+", " ", l).strip() for l in text.splitlines()]
     return "\n".join(l for l in lines if l)
@@ -131,6 +145,7 @@ def main() -> None:
     signal.signal(signal.SIGTERM, _stop)
 
     state = load_state()
+    status = load_status()
     deadline = time.time() + RUN_MINUTES * 60 if RUN_MINUTES else None
     errors = 0
 
@@ -162,7 +177,8 @@ def main() -> None:
                             tags="eyes",
                             image=shot,
                         )
-                        save_to_git([shot, log("START – zapisano stan bazowy")], "Zrzut ekranu: stan bazowy")
+                        write_status(status, tickets_available=False, changed_at=time.strftime("%Y-%m-%d %H:%M:%S"), new_lines=[])
+                        save_to_git([shot, STATUS_FILE, log("START – zapisano stan bazowy")], "Zrzut ekranu: stan bazowy")
                         print(text[:1500])
                     elif h != state["hash"]:
                         new = diff_lines(state.get("text", ""), text)
@@ -179,9 +195,16 @@ def main() -> None:
                         )
                         summary = "; ".join(new)[:200] or "usunięto treść"
                         logfile = log(("ZMIANA – NOWA TREŚĆ: " if hot else "ZMIANA – ") + summary)
-                        save_to_git([shot, logfile], "Zrzut ekranu: " + ("nowa treść na stronie!" if hot else "zmiana na stronie"))
+                        write_status(
+                            status,
+                            tickets_available=hot,
+                            changed_at=time.strftime("%Y-%m-%d %H:%M:%S"),
+                            new_lines=new[:20],
+                        )
+                        save_to_git([shot, STATUS_FILE, logfile], "Zrzut ekranu: " + ("nowa treść na stronie!" if hot else "zmiana na stronie"))
                     else:
                         log("bez zmian")
+                        write_status(status)
 
                     state.update(hash=h, text=text, error_alert_sent=False)
                     save_state(state)
@@ -203,14 +226,14 @@ def main() -> None:
 
                 checks += 1
                 if checks % LOG_PUSH_EVERY == 0:
-                    save_to_git(sorted(LOG_DIR.glob("*.log"))[-2:], "Log sprawdzeń")
+                    save_to_git([STATUS_FILE, *sorted(LOG_DIR.glob("*.log"))[-2:]], "Log sprawdzeń")
 
                 time.sleep(max(0, INTERVAL - (time.time() - started)))
 
         except KeyboardInterrupt:
             log("przerwano (zastąpione nowym uruchomieniem)")
         finally:
-            save_to_git(sorted(LOG_DIR.glob("*.log"))[-2:], "Log sprawdzeń")
+            save_to_git([STATUS_FILE, *sorted(LOG_DIR.glob("*.log"))[-2:]], "Log sprawdzeń")
             try:
                 browser.close()
             except Exception:

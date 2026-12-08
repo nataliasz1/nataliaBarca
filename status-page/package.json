@@ -1,0 +1,5 @@
+{
+  "name": "ticket-status-page",
+  "private": true,
+  "engines": { "node": ">=18" }
+}

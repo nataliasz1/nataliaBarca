@@ -27,3 +27,16 @@ i wysyła powiadomienie przez [ntfy](https://ntfy.sh), gdy treść strony się z
 pip install -r requirements.txt && playwright install chromium
 NTFY_TOPIC=twoj-temat python watcher.py
 ```
+
+## Strona statusu na Vercelu (dla agenta, np. Instinct)
+
+Obserwator zapisuje `status.json` (commit od razu przy zmianie). Folder [`status-page/`](status-page/)
+to mała strona na Vercela, która go czyta:
+
+- `/` – HTML: „BILETY DOSTĘPNE: TAK/NIE”, linia `STATUS: TICKETS_AVAILABLE` lub `STATUS: NO_TICKETS`,
+  lista nowych pozycji i link do oficjalnej strony (`id="official"`).
+- `/api/status` – to samo jako JSON.
+
+Wdrożenie: Vercel → Add New Project → import tego repo → **Root Directory: `status-page`** → Deploy.
+W Environment Variables dodaj `GITHUB_TOKEN` (fine-grained token, tylko odczyt „Contents” tego repo) –
+bez niego API GitHuba pozwala na 60 zapytań/h i strona może pokazywać status z opóźnieniem do 5 min.
