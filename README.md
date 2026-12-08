@@ -21,6 +21,18 @@ i wysyła powiadomienie przez [ntfy](https://ntfy.sh), gdy treść strony się z
 3. Zakładka Actions → „Watch tickets” → **Run workflow** (pierwsze uruchomienie ręcznie).
    Dalej odpala się samo co 5 h i każdy przebieg sprawdza co 15 s.
 
+## Pushover (najszybszy – polecany)
+
+Dostarcza w ~1 s, a alert o nowym bilecie dzwoni co 30 s, aż go potwierdzisz (także w trybie cichym).
+Aplikacja kosztuje jednorazowo ok. 5 USD (30 dni za darmo).
+
+1. Zainstaluj **Pushover** (iOS/Android) i załóż konto – na ekranie głównym aplikacji/na pushover.net jest **User Key**.
+2. Na https://pushover.net/apps/build utwórz aplikację (np. „BCN bilety”) – dostaniesz **API Token**.
+3. Sekrety repo: `PUSHOVER_USER_KEY` i `PUSHOVER_APP_TOKEN`.
+4. iPhone: w ustawieniach Pushover włącz **Critical Alerts**, żeby alarm dzwonił przy wyciszonym telefonie.
+
+Wszystkie kanały wysyłane są równolegle.
+
 ## Telegram (drugi, bardziej niezawodny kanał)
 
 1. W Telegramie napisz do **@BotFather** → `/newbot` → podaj nazwę → dostaniesz **token** (np. `123456:ABC...`).

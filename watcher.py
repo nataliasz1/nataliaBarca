@@ -26,6 +26,10 @@ WHATSAPP_PHONE = os.environ.get("WHATSAPP_PHONE", "")  # np. +48600123456
 WHATSAPP_APIKEY = os.environ.get("WHATSAPP_APIKEY", "")
 MESSENGER_APIKEY = os.environ.get("MESSENGER_APIKEY", "")
 CALLMEBOT_API = os.environ.get("CALLMEBOT_API", "https://api.callmebot.com")
+# Pushover (https://pushover.net) – najszybszy i najgłośniejszy kanał (alarm omija tryb cichy)
+PUSHOVER_APP_TOKEN = os.environ.get("PUSHOVER_APP_TOKEN", "")
+PUSHOVER_USER_KEY = os.environ.get("PUSHOVER_USER_KEY", "")
+PUSHOVER_API = os.environ.get("PUSHOVER_API", "https://api.pushover.net")
 INTERVAL = int(os.environ.get("INTERVAL_SECONDS", "60"))
 RUN_MINUTES = float(os.environ.get("RUN_MINUTES", "0"))  # 0 = bez końca
 STATE_FILE = Path(os.environ.get("STATE_FILE", "state/state.json"))
@@ -57,6 +61,26 @@ def _telegram(title: str, message: str) -> None:
     urllib.request.urlopen(req, timeout=30).read()
 
 
+def _pushover(title: str, message: str, priority: str) -> None:
+    from urllib.parse import urlencode
+
+    data = {
+        "token": PUSHOVER_APP_TOKEN,
+        "user": PUSHOVER_USER_KEY,
+        "title": title[:250],
+        "message": message[:1000],
+        "url": URL,
+        "url_title": "Otwórz stronę biletów",
+    }
+    if priority == "urgent":
+        # alarm: dzwoni co 30 s przez 10 min, aż potwierdzisz – omija tryb cichy (po włączeniu w aplikacji)
+        data.update(priority=2, retry=30, expire=600, sound="persistent")
+    urllib.request.urlopen(
+        urllib.request.Request(f"{PUSHOVER_API}/1/messages.json", data=urlencode(data).encode(), method="POST"),
+        timeout=30,
+    ).read()
+
+
 def _callmebot(path: str, params: dict) -> None:
     from urllib.parse import urlencode
 
@@ -70,6 +94,8 @@ def _callmebot(path: str, params: dict) -> None:
 def notify(title: str, message: str, priority: str = "default", tags: str = "") -> None:
     """Wysyła powiadomienie wszystkimi skonfigurowanymi kanałami. Błąd tylko gdy żaden nie zadziałał."""
     channels = []
+    if PUSHOVER_APP_TOKEN and PUSHOVER_USER_KEY:
+        channels.append(("pushover", lambda: _pushover(title, message, priority)))
     if NTFY_TOPIC:
         channels.append(("ntfy", lambda: _ntfy(title, message, priority, tags)))
     if TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID:
@@ -82,14 +108,17 @@ def notify(title: str, message: str, priority: str = "default", tags: str = "") 
         channels.append(("messenger", lambda: _callmebot(
             "facebook/send.php", {"apikey": MESSENGER_APIKEY, "text": text})))
     if not channels:
-        raise RuntimeError("Brak skonfigurowanych powiadomień (NTFY_TOPIC / Telegram / WhatsApp / Messenger)")
+        raise RuntimeError("Brak skonfigurowanych powiadomień (Pushover / ntfy / Telegram / WhatsApp / Messenger)")
+    # wszystkie kanały równolegle – żaden wolny kanał nie opóźnia pozostałych
+    from concurrent.futures import ThreadPoolExecutor
+
     errors = []
-    for name, send in channels:
-        try:
-            send()
-        except Exception as e:  # noqa: BLE001
-            errors.append(f"{name}: {e}")
-            print(f"Powiadomienie {name} nie wyszło: {e}", file=sys.stderr)
+    with ThreadPoolExecutor(max_workers=len(channels)) as pool:
+        futures = {name: pool.submit(send) for name, send in channels}
+    for name, fut in futures.items():
+        if fut.exception():
+            errors.append(f"{name}: {fut.exception()}")
+            print(f"Powiadomienie {name} nie wyszło: {fut.exception()}", file=sys.stderr)
     if len(errors) == len(channels):
         raise RuntimeError("; ".join(errors))
 

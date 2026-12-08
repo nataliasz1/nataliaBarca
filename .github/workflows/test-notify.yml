@@ -15,6 +15,8 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Send test notification
         env:
+          PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
+          PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -24,7 +26,7 @@ jobs:
         run: |
           python -c "
           import watcher
-          print('ntfy:', bool(watcher.NTFY_TOPIC), '| telegram:', bool(watcher.TELEGRAM_BOT_TOKEN and watcher.TELEGRAM_CHAT_ID), '| whatsapp:', bool(watcher.WHATSAPP_PHONE and watcher.WHATSAPP_APIKEY), '| messenger:', bool(watcher.MESSENGER_APIKEY))
+          print('pushover:', bool(watcher.PUSHOVER_APP_TOKEN and watcher.PUSHOVER_USER_KEY), '| ntfy:', bool(watcher.NTFY_TOPIC), '| telegram:', bool(watcher.TELEGRAM_BOT_TOKEN and watcher.TELEGRAM_CHAT_ID), '| whatsapp:', bool(watcher.WHATSAPP_PHONE and watcher.WHATSAPP_APIKEY), '| messenger:', bool(watcher.MESSENGER_APIKEY))
           watcher.notify('🧪 Test powiadomienia BCN', 'Jeśli to widzisz, powiadomienia działają.', priority='urgent', tags='test_tube')
           print('Wysłano')
           "
