@@ -1,6 +1,6 @@
 # bcn-ticket-watcher
 
-Co minutę sprawdza stronę transferu numerów na Hyundai Mitja Marató Barcelona 2027
+Co 15 sekund sprawdza stronę transferu numerów na Hyundai Mitja Marató Barcelona 2027
 i wysyła powiadomienie przez [ntfy](https://ntfy.sh), gdy treść strony się zmieni
 (np. pojawi się numer do odkupienia).
 
@@ -19,7 +19,7 @@ i wysyła powiadomienie przez [ntfy](https://ntfy.sh), gdy treść strony się z
 2. Settings → Secrets and variables → Actions → New repository secret:
    `NTFY_TOPIC` = nazwa Twojego tematu ntfy (temat jest w sekrecie, więc nie widać go w publicznym repo).
 3. Zakładka Actions → „Watch tickets” → **Run workflow** (pierwsze uruchomienie ręcznie).
-   Dalej odpala się samo co 5 h i każdy przebieg sprawdza co 60 s.
+   Dalej odpala się samo co 5 h i każdy przebieg sprawdza co 15 s.
 
 ## Lokalnie
 

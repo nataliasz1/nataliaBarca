@@ -3,7 +3,7 @@ name: Watch tickets
 on:
   schedule:
     # GitHub pozwala na cron min. co 5 min i często go opóźnia, więc
-    # każde uruchomienie kręci pętlę co 60 s przez ~5h45m, a nowe startuje co 5 h.
+    # każde uruchomienie kręci pętlę co 15 s przez ~5h45m, a nowe startuje co 5 h.
     - cron: "0 */5 * * *"
   workflow_dispatch:
 
@@ -43,7 +43,8 @@ jobs:
           TZ: Europe/Warsaw
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           RUN_MINUTES: "345"
-          INTERVAL_SECONDS: "60"
+          INTERVAL_SECONDS: "15"
+          LOG_PUSH_EVERY: "240"   # log do repo co ~godzinę (240 × 15 s)
         run: python watcher.py
 
       - name: Save state
