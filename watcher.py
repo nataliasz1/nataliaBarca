@@ -38,53 +38,20 @@ ERROR_ALERT_AFTER = 10  # tyle nieudanych prób z rzędu = powiadomienie o błę
 
 
 
-def _ntfy(title: str, message: str, priority: str, tags: str, image: Path | None) -> None:
+def _ntfy(title: str, message: str, priority: str, tags: str) -> None:
     from urllib.parse import urlencode
 
-    base = f"{NTFY_SERVER}/{NTFY_TOPIC}"
-    # 1) sam tekst – najszybszy i najpewniejszy w dostarczeniu
     qs = urlencode({"title": title, "priority": priority, "tags": tags, "click": URL})
     urllib.request.urlopen(
-        urllib.request.Request(f"{base}?{qs}", data=message[:3500].encode("utf-8"), method="POST"), timeout=30
+        urllib.request.Request(f"{NTFY_SERVER}/{NTFY_TOPIC}?{qs}", data=message[:3500].encode("utf-8"), method="POST"),
+        timeout=30,
     ).read()
-    # 2) zrzut ekranu osobno (błąd tutaj nie psuje alertu)
-    if image:
-        try:
-            qs = urlencode({"title": "Zrzut ekranu: " + title, "filename": image.name, "click": URL, "priority": "default"})
-            urllib.request.urlopen(
-                urllib.request.Request(f"{base}?{qs}", data=image.read_bytes(), method="PUT"), timeout=60
-            ).read()
-        except Exception as e:  # noqa: BLE001
-            print("ntfy: nie udało się wysłać zrzutu:", e, file=sys.stderr)
 
 
-def _telegram(title: str, message: str, image: Path | None) -> None:
-    import uuid
-
-    api = f"{TELEGRAM_API}/bot{TELEGRAM_BOT_TOKEN}"
-    text = f"{title}\n\n{message}\n\n{URL}"
-    if image:
-        try:
-            boundary = uuid.uuid4().hex
-            parts = []
-            for name, value in (("chat_id", TELEGRAM_CHAT_ID), ("caption", text[:1000])):
-                parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
-            parts.append(
-                f'--{boundary}\r\nContent-Disposition: form-data; name="photo"; filename="{image.name}"\r\n'
-                f"Content-Type: image/png\r\n\r\n".encode() + image.read_bytes() + b"\r\n"
-            )
-            parts.append(f"--{boundary}--\r\n".encode())
-            req = urllib.request.Request(
-                f"{api}/sendPhoto", data=b"".join(parts), method="POST",
-                headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
-            )
-            urllib.request.urlopen(req, timeout=60).read()
-            return
-        except Exception as e:  # noqa: BLE001
-            print("Telegram: nie udało się wysłać zdjęcia, wysyłam sam tekst:", e, file=sys.stderr)
+def _telegram(title: str, message: str) -> None:
     req = urllib.request.Request(
-        f"{api}/sendMessage", method="POST",
-        data=json.dumps({"chat_id": TELEGRAM_CHAT_ID, "text": text[:4000]}).encode(),
+        f"{TELEGRAM_API}/bot{TELEGRAM_BOT_TOKEN}/sendMessage", method="POST",
+        data=json.dumps({"chat_id": TELEGRAM_CHAT_ID, "text": f"{title}\n\n{message}\n\n{URL}"[:4000]}).encode(),
         headers={"Content-Type": "application/json"},
     )
     urllib.request.urlopen(req, timeout=30).read()
@@ -100,13 +67,13 @@ def _callmebot(path: str, params: dict) -> None:
         raise RuntimeError(body[:200])
 
 
-def notify(title: str, message: str, priority: str = "default", tags: str = "", image: Path | None = None) -> None:
+def notify(title: str, message: str, priority: str = "default", tags: str = "") -> None:
     """Wysyła powiadomienie wszystkimi skonfigurowanymi kanałami. Błąd tylko gdy żaden nie zadziałał."""
     channels = []
     if NTFY_TOPIC:
-        channels.append(("ntfy", lambda: _ntfy(title, message, priority, tags, image)))
+        channels.append(("ntfy", lambda: _ntfy(title, message, priority, tags)))
     if TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID:
-        channels.append(("telegram", lambda: _telegram(title, message, image)))
+        channels.append(("telegram", lambda: _telegram(title, message)))
     text = f"{title}\n\n{message[:700]}\n\n{URL}"
     if WHATSAPP_PHONE and WHATSAPP_APIKEY:
         channels.append(("whatsapp", lambda: _callmebot(
@@ -256,7 +223,6 @@ def main() -> None:
                             "Obserwator biletów BCN uruchomiony",
                             "Tak teraz wygląda strona (to jest stan bazowy):\n\n" + text[:1200],
                             tags="eyes",
-                            image=shot,
                         )
                         write_status(status, tickets_available=False, changed_at=time.strftime("%Y-%m-%d %H:%M:%S"), new_lines=[])
                         save_to_git([shot, STATUS_FILE, log("START – zapisano stan bazowy")], "Zrzut ekranu: stan bazowy")
@@ -266,14 +232,17 @@ def main() -> None:
                         # pojawiła się JAKAKOLWIEK nowa treść (np. z pustej listy na coś) -> urgent;
                         # tylko usunięcie treści -> zwykły alert
                         hot = bool(new)
+                        # najpierw alert (liczy się każda sekunda), potem zrzut i status
+                        try:
+                            notify(
+                                "🎟️ Zmiana na stronie biletów BCN!" if hot else "Zmiana na stronie biletów BCN",
+                                "Nowe linie:\n" + ("\n".join(new)[:1200] or "(tylko usunięto treść)"),
+                                priority="urgent" if hot else "high",
+                                tags="rotating_light" if hot else "warning",
+                            )
+                        except Exception as e:  # noqa: BLE001
+                            log(f"BŁĄD POWIADOMIENIA: {str(e)[:150]}")
                         shot = take_screenshot(page, "BILETY" if hot else "zmiana")
-                        notify(
-                            "🎟️ Zmiana na stronie biletów BCN!" if hot else "Zmiana na stronie biletów BCN",
-                            "Nowe linie:\n" + ("\n".join(new)[:1200] or "(tylko usunięto treść)"),
-                            priority="urgent" if hot else "high",
-                            tags="rotating_light" if hot else "warning",
-                            image=shot,
-                        )
                         summary = "; ".join(new)[:200] or "usunięto treść"
                         logfile = log(("ZMIANA – NOWA TREŚĆ: " if hot else "ZMIANA – ") + summary)
                         write_status(
