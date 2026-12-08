@@ -225,7 +225,8 @@ def main() -> None:
                     page = ctx.new_page()
 
                 checks += 1
-                if checks % LOG_PUSH_EVERY == 0:
+                # po pierwszym sprawdzeniu od razu wyślij status (strona na Vercelu), potem co ~godzinę
+                if checks == 1 or checks % LOG_PUSH_EVERY == 0:
                     save_to_git([STATUS_FILE, *sorted(LOG_DIR.glob("*.log"))[-2:]], "Log sprawdzeń")
 
                 time.sleep(max(0, INTERVAL - (time.time() - started)))
