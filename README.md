@@ -5,8 +5,10 @@ i wysyła powiadomienie przez [ntfy](https://ntfy.sh), gdy treść strony się z
 (np. pojawi się numer do odkupienia).
 
 - Pierwsze uruchomienie wysyła powiadomienie „uruchomiony” z aktualnym tekstem strony – sprawdź, czy wygląda sensownie.
-- Każda zmiana, w której pojawia się nowa treść (np. z pustej listy na cokolwiek) → priorytet **urgent**.
-  Zmiana, w której treść tylko znika → zwykły alert (priorytet high).
+- Alarm (priorytet **urgent**) tylko gdy na liście pojawi się nowy dorsal (wiersz `REF…`).
+  Zniknięcie dorsala i inne zmiany strony są tylko logowane (ze zrzutem), bez powiadomienia.
+- Strony błędów (np. Cloudflare 520) liczą się jako błąd sprawdzenia, nie jako zmiana.
+- Każde uruchomienie na koniec samo odpala następne (GitHub uruchamia harmonogram nieregularnie).
 - Przy każdej zmianie (i przy starcie) robi zrzut całej strony (nie jest wysyłany w powiadomieniach)
   i zapisuje go w folderze [`screenshots/`](screenshots/) w tym repo (`..._BILETY.png` = pojawiła się nowa treść).
 - Każde sprawdzenie jest zapisywane w dziennym logu [`logs/RRRR-MM-DD.log`](logs/) (czas polski), np.
@@ -19,7 +21,8 @@ i wysyła powiadomienie przez [ntfy](https://ntfy.sh), gdy treść strony się z
 2. Settings → Secrets and variables → Actions → New repository secret:
    `NTFY_TOPIC` = nazwa Twojego tematu ntfy (temat jest w sekrecie, więc nie widać go w publicznym repo).
 3. Zakładka Actions → „Watch tickets” → **Run workflow** (pierwsze uruchomienie ręcznie).
-   Dalej odpala się samo co 5 h i każdy przebieg sprawdza co 15 s.
+   Każdy przebieg sprawdza co 15 s przez ~5h50m i sam uruchamia następny.
+   Żeby od razu uruchomić nową wersję kodu: anuluj trwające uruchomienie, a potem Run workflow.
 
 ## Pushover (najszybszy – polecany)
 

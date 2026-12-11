@@ -1,18 +1,22 @@
 name: Watch tickets
 
 on:
+  # Każde uruchomienie sprawdza stronę co 15 s przez ~5h50m, a na koniec SAMO uruchamia następne
+  # (krok "Start next run"). GitHub odpala harmonogram bardzo nieregularnie (czasem raz na dobę),
+  # więc cron jest tylko zapasem, gdyby łańcuch się przerwał.
   schedule:
-    # GitHub pozwala na cron min. co 5 min i często go opóźnia, więc
-    # każde uruchomienie kręci pętlę co 15 s przez ~5h45m, a nowe startuje co 5 h.
-    - cron: "0 */5 * * *"
+    - cron: "0 */2 * * *"
   workflow_dispatch:
 
 concurrency:
   group: watcher
-  cancel-in-progress: true   # nowe uruchomienie zastępuje stare – zawsze działa jedno
+  # nowe uruchomienie CZEKA, aż obecne skończy (cron nie przerywa działającego obserwatora).
+  # Żeby od razu wystartować nową wersję kodu: anuluj trwające uruchomienie w zakładce Actions.
+  cancel-in-progress: false
 
 permissions:
-  contents: write   # żeby móc zapisywać zrzuty ekranu w repo
+  contents: write   # zapisywanie logów, statusu i zrzutów w repo
+  actions: write    # uruchamianie kolejnego przebiegu
 
 jobs:
   watch:
@@ -49,7 +53,7 @@ jobs:
           WHATSAPP_PHONE: ${{ secrets.WHATSAPP_PHONE }}
           WHATSAPP_APIKEY: ${{ secrets.WHATSAPP_APIKEY }}
           MESSENGER_APIKEY: ${{ secrets.MESSENGER_APIKEY }}
-          RUN_MINUTES: "345"
+          RUN_MINUTES: "350"
           INTERVAL_SECONDS: "15"
           LOG_PUSH_EVERY: "4"   # status + log do repo co ~minutę (4 × 15 s)
         run: python watcher.py
@@ -60,3 +64,9 @@ jobs:
         with:
           path: state
           key: state-${{ github.run_id }}
+
+      - name: Start next run
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run watch.yml --ref main --repo "${{ github.repository }}"

@@ -198,6 +198,25 @@ def fetch_text(page) -> str:
     return normalize(text)
 
 
+TICKET_RE = re.compile(r"\bREF\d+\b")
+PAGE_MARKERS = ("MarketPlace", "Dorsales disponibles")
+
+
+class BadPage(Exception):
+    """Strona błędu (np. Cloudflare 520) zamiast listy dorsali – nie traktujemy tego jako zmiany."""
+
+
+def parse_tickets(text: str) -> dict:
+    if not any(m in text for m in PAGE_MARKERS):
+        raise BadPage("strona bez listy dorsali: " + " ".join(text.splitlines()[:3])[:120])
+    tickets = {}
+    for line in text.splitlines():
+        m = TICKET_RE.search(line)
+        if m:
+            tickets[m.group(0)] = line
+    return tickets
+
+
 def load_state() -> dict:
     try:
         return json.loads(STATE_FILE.read_text())
@@ -208,11 +227,6 @@ def load_state() -> dict:
 def save_state(state: dict) -> None:
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(json.dumps(state, ensure_ascii=False))
-
-
-def diff_lines(old: str, new: str) -> list[str]:
-    old_set = set(old.splitlines())
-    return [l for l in new.splitlines() if l not in old_set]
 
 
 def main() -> None:
@@ -243,49 +257,58 @@ def main() -> None:
                 started = time.time()
                 try:
                     text = fetch_text(page)
+                    tickets = parse_tickets(text)
                     h = hashlib.sha256(text.encode()).hexdigest()
                     errors = 0
+                    now = time.strftime("%Y-%m-%d %H:%M:%S")
 
-                    if "hash" not in state:
-                        shot = take_screenshot(page, "start")
-                        notify(
-                            "Obserwator biletów BCN uruchomiony",
-                            "Tak teraz wygląda strona (to jest stan bazowy):\n\n" + text[:1200],
-                            tags="eyes",
-                        )
-                        write_status(status, tickets_available=False, changed_at=time.strftime("%Y-%m-%d %H:%M:%S"), new_lines=[])
-                        save_to_git([shot, STATUS_FILE, log("START – zapisano stan bazowy")], "Zrzut ekranu: stan bazowy")
-                        print(text[:1500])
-                    elif h != state["hash"]:
-                        new = diff_lines(state.get("text", ""), text)
-                        # pojawiła się JAKAKOLWIEK nowa treść (np. z pustej listy na coś) -> urgent;
-                        # tylko usunięcie treści -> zwykły alert
-                        hot = bool(new)
+                    first = "tickets" not in state
+                    if first:
+                        # pierwsze uruchomienie (albo stan sprzed tej wersji) – zapisz stan bazowy
+                        if "hash" not in state:
+                            try:
+                                notify("Obserwator biletów BCN uruchomiony",
+                                       f"Dostępnych dorsali teraz: {len(tickets)}", tags="eyes")
+                            except Exception as e:  # noqa: BLE001
+                                log(f"BŁĄD POWIADOMIENIA: {str(e)[:150]}")
+                        prev = {}
+                        log(f"START – dostępnych dorsali: {len(tickets)}")
+                    else:
+                        prev = state["tickets"]
+
+                    appeared = {k: v for k, v in tickets.items() if k not in prev}
+                    gone = {k: v for k, v in prev.items() if k not in tickets}
+
+                    if appeared:
                         # najpierw alert (liczy się każda sekunda), potem zrzut i status
                         try:
                             notify(
-                                "🎟️ Zmiana na stronie biletów BCN!" if hot else "Zmiana na stronie biletów BCN",
-                                "Nowe linie:\n" + ("\n".join(new)[:1200] or "(tylko usunięto treść)"),
-                                priority="urgent" if hot else "high",
-                                tags="rotating_light" if hot else "warning",
+                                "🎟️ Bilet dostępny – BCN!",
+                                "\n".join(appeared.values())[:1200],
+                                priority="urgent",
+                                tags="rotating_light",
                             )
                         except Exception as e:  # noqa: BLE001
                             log(f"BŁĄD POWIADOMIENIA: {str(e)[:150]}")
-                        shot = take_screenshot(page, "BILETY" if hot else "zmiana")
-                        summary = "; ".join(new)[:200] or "usunięto treść"
-                        logfile = log(("ZMIANA – NOWA TREŚĆ: " if hot else "ZMIANA – ") + summary)
-                        write_status(
-                            status,
-                            tickets_available=hot,
-                            changed_at=time.strftime("%Y-%m-%d %H:%M:%S"),
-                            new_lines=new[:20],
-                        )
-                        save_to_git([shot, STATUS_FILE, logfile], "Zrzut ekranu: " + ("nowa treść na stronie!" if hot else "zmiana na stronie"))
+                    if appeared or gone:
+                        write_status(status, tickets_available=bool(tickets), changed_at=now,
+                                     new_lines=list(tickets.values())[:20])
+                        shot = take_screenshot(page, "BILETY" if appeared else "zniknal")
+                        parts = [f"NOWY BILET: {'; '.join(appeared.values())}" if appeared else "",
+                                 f"zniknął: {', '.join(gone)}" if gone else ""]
+                        logfile = log("ZMIANA – " + " | ".join(p for p in parts if p)[:250])
+                        save_to_git([shot, STATUS_FILE, logfile],
+                                    "Zrzut ekranu: " + ("nowy bilet!" if appeared else "bilet zniknął"))
+                    elif not first and h != state.get("hash"):
+                        # inna zmiana na stronie (bez biletów) – tylko log i zrzut, bez alarmu
+                        write_status(status, tickets_available=bool(tickets))
+                        shot = take_screenshot(page, "inna-zmiana")
+                        save_to_git([shot, log("zmiana strony bez nowych biletów")], "Zrzut ekranu: inna zmiana")
                     else:
                         log("bez zmian")
-                        write_status(status)
+                        write_status(status, tickets_available=bool(tickets))
 
-                    state.update(hash=h, text=text, error_alert_sent=False)
+                    state.update(hash=h, text=text, tickets=tickets, error_alert_sent=False)
                     save_state(state)
                 except Exception as e:  # noqa: BLE001
                     errors += 1
