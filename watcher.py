@@ -301,12 +301,12 @@ def main() -> None:
                                     "Zrzut ekranu: " + ("nowy bilet!" if appeared else "bilet zniknął"))
                     elif not first and h != state.get("hash"):
                         # inna zmiana na stronie (bez biletów) – tylko log i zrzut, bez alarmu
-                        write_status(status, tickets_available=bool(tickets))
+                        write_status(status, tickets_available=bool(tickets), new_lines=list(tickets.values())[:20])
                         shot = take_screenshot(page, "inna-zmiana")
                         save_to_git([shot, log("zmiana strony bez nowych biletów")], "Zrzut ekranu: inna zmiana")
                     else:
                         log("bez zmian")
-                        write_status(status, tickets_available=bool(tickets))
+                        write_status(status, tickets_available=bool(tickets), new_lines=list(tickets.values())[:20])
 
                     state.update(hash=h, text=text, tickets=tickets, error_alert_sent=False)
                     save_state(state)
