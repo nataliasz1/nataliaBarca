@@ -24,41 +24,6 @@ i wysyła powiadomienie przez [ntfy](https://ntfy.sh), gdy treść strony się z
    Każdy przebieg sprawdza co 15 s przez ~5h50m i sam uruchamia następny.
    Żeby od razu uruchomić nową wersję kodu: anuluj trwające uruchomienie, a potem Run workflow.
 
-## Pushover (najszybszy – polecany)
-
-Dostarcza w ~1 s, a alert o nowym bilecie dzwoni co 30 s, aż go potwierdzisz (także w trybie cichym).
-Aplikacja kosztuje jednorazowo ok. 5 USD (30 dni za darmo).
-
-1. Zainstaluj **Pushover** (iOS/Android) i załóż konto – na ekranie głównym aplikacji/na pushover.net jest **User Key**.
-2. Na https://pushover.net/apps/build utwórz aplikację (np. „BCN bilety”) – dostaniesz **API Token**.
-3. Sekrety repo: `PUSHOVER_USER_KEY` i `PUSHOVER_APP_TOKEN`.
-4. iPhone: w ustawieniach Pushover włącz **Critical Alerts**, żeby alarm dzwonił przy wyciszonym telefonie.
-
-Wszystkie kanały wysyłane są równolegle.
-
-## Telegram (drugi, bardziej niezawodny kanał)
-
-1. W Telegramie napisz do **@BotFather** → `/newbot` → podaj nazwę → dostaniesz **token** (np. `123456:ABC...`).
-2. Napisz cokolwiek do swojego nowego bota (inaczej bot nie może do Ciebie pisać).
-3. Otwórz `https://api.telegram.org/bot<TOKEN>/getUpdates` – w odpowiedzi znajdź `"chat":{"id":...}` – to **chat id**.
-4. Dodaj sekrety repo: `TELEGRAM_BOT_TOKEN` i `TELEGRAM_CHAT_ID`.
-5. Actions → **Test notification** → Run workflow – powinno przyjść na ntfy i na Telegram.
-
-Powiadomienia idą wszystkimi skonfigurowanymi kanałami naraz.
-
-## WhatsApp / Messenger (przez CallMeBot, tylko tekst)
-
-Darmowa usługa https://www.callmebot.com – aktualny numer bota i instrukcje są na ich stronie.
-
-**WhatsApp:** dodaj numer bota CallMeBot do kontaktów, wyślij mu na WhatsAppie
-`I allow callmebot to send me messages` – odpisze Twoim **apikey**.
-Sekrety repo: `WHATSAPP_PHONE` (Twój numer z kierunkowym, np. `+48600123456`) i `WHATSAPP_APIKEY`.
-
-**Messenger:** napisz do CallMeBot na Messengerze (link na ich stronie) `create apikey` – odpisze **apikey**.
-Sekret repo: `MESSENGER_APIKEY`.
-
-Sprawdź: Actions → **Test notification** → Run workflow.
-
 ## Lokalnie
 
 ```bash

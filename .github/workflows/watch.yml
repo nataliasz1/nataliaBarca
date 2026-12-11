@@ -45,14 +45,7 @@ jobs:
         env:
           SAVE_TO_GIT: "1"
           TZ: Europe/Warsaw
-          PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
-          PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          WHATSAPP_PHONE: ${{ secrets.WHATSAPP_PHONE }}
-          WHATSAPP_APIKEY: ${{ secrets.WHATSAPP_APIKEY }}
-          MESSENGER_APIKEY: ${{ secrets.MESSENGER_APIKEY }}
           RUN_MINUTES: "350"
           INTERVAL_SECONDS: "15"
           LOG_PUSH_EVERY: "4"   # status + log do repo co ~minutę (4 × 15 s)

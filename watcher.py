@@ -16,20 +16,8 @@ URL = os.environ.get(
     "WATCH_URL",
     "https://inscripciones.rpmsports.es/es/evento/hyundai-mitja-marato-barcelona-by-brooks-2027/transfer-registration",
 )
-NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "")
+NTFY_TOPIC = os.environ["NTFY_TOPIC"]
 NTFY_SERVER = os.environ.get("NTFY_SERVER", "https://ntfy.sh")
-TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
-TELEGRAM_API = os.environ.get("TELEGRAM_API", "https://api.telegram.org")
-# WhatsApp / Messenger przez CallMeBot (https://www.callmebot.com) – tylko tekst
-WHATSAPP_PHONE = os.environ.get("WHATSAPP_PHONE", "")  # np. +48600123456
-WHATSAPP_APIKEY = os.environ.get("WHATSAPP_APIKEY", "")
-MESSENGER_APIKEY = os.environ.get("MESSENGER_APIKEY", "")
-CALLMEBOT_API = os.environ.get("CALLMEBOT_API", "https://api.callmebot.com")
-# Pushover (https://pushover.net) – najszybszy i najgłośniejszy kanał (alarm omija tryb cichy)
-PUSHOVER_APP_TOKEN = os.environ.get("PUSHOVER_APP_TOKEN", "")
-PUSHOVER_USER_KEY = os.environ.get("PUSHOVER_USER_KEY", "")
-PUSHOVER_API = os.environ.get("PUSHOVER_API", "https://api.pushover.net")
 INTERVAL = int(os.environ.get("INTERVAL_SECONDS", "60"))
 RUN_MINUTES = float(os.environ.get("RUN_MINUTES", "0"))  # 0 = bez końca
 STATE_FILE = Path(os.environ.get("STATE_FILE", "state/state.json"))
@@ -42,7 +30,8 @@ ERROR_ALERT_AFTER = 10  # tyle nieudanych prób z rzędu = powiadomienie o błę
 
 
 
-def _ntfy(title: str, message: str, priority: str, tags: str) -> None:
+def notify(title: str, message: str, priority: str = "default", tags: str = "") -> None:
+    """Powiadomienie przez ntfy (tytuł i tagi w parametrach URL – omija problem z UTF-8 w nagłówkach)."""
     from urllib.parse import urlencode
 
     qs = urlencode({"title": title, "priority": priority, "tags": tags, "click": URL})
@@ -50,77 +39,6 @@ def _ntfy(title: str, message: str, priority: str, tags: str) -> None:
         urllib.request.Request(f"{NTFY_SERVER}/{NTFY_TOPIC}?{qs}", data=message[:3500].encode("utf-8"), method="POST"),
         timeout=30,
     ).read()
-
-
-def _telegram(title: str, message: str) -> None:
-    req = urllib.request.Request(
-        f"{TELEGRAM_API}/bot{TELEGRAM_BOT_TOKEN}/sendMessage", method="POST",
-        data=json.dumps({"chat_id": TELEGRAM_CHAT_ID, "text": f"{title}\n\n{message}\n\n{URL}"[:4000]}).encode(),
-        headers={"Content-Type": "application/json"},
-    )
-    urllib.request.urlopen(req, timeout=30).read()
-
-
-def _pushover(title: str, message: str, priority: str) -> None:
-    from urllib.parse import urlencode
-
-    data = {
-        "token": PUSHOVER_APP_TOKEN,
-        "user": PUSHOVER_USER_KEY,
-        "title": title[:250],
-        "message": message[:1000],
-        "url": URL,
-        "url_title": "Otwórz stronę biletów",
-    }
-    if priority == "urgent":
-        # alarm: dzwoni co 30 s przez 10 min, aż potwierdzisz – omija tryb cichy (po włączeniu w aplikacji)
-        data.update(priority=2, retry=30, expire=600, sound="persistent")
-    urllib.request.urlopen(
-        urllib.request.Request(f"{PUSHOVER_API}/1/messages.json", data=urlencode(data).encode(), method="POST"),
-        timeout=30,
-    ).read()
-
-
-def _callmebot(path: str, params: dict) -> None:
-    from urllib.parse import urlencode
-
-    with urllib.request.urlopen(f"{CALLMEBOT_API}/{path}?{urlencode(params)}", timeout=60) as r:
-        body = r.read().decode("utf-8", "ignore")
-    # CallMeBot zwraca 200 także przy części błędów – sprawdzamy treść
-    if any(w in body.lower() for w in ("error", "invalid", "not valid", "apikey is not")):
-        raise RuntimeError(body[:200])
-
-
-def notify(title: str, message: str, priority: str = "default", tags: str = "") -> None:
-    """Wysyła powiadomienie wszystkimi skonfigurowanymi kanałami. Błąd tylko gdy żaden nie zadziałał."""
-    channels = []
-    if PUSHOVER_APP_TOKEN and PUSHOVER_USER_KEY:
-        channels.append(("pushover", lambda: _pushover(title, message, priority)))
-    if NTFY_TOPIC:
-        channels.append(("ntfy", lambda: _ntfy(title, message, priority, tags)))
-    if TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID:
-        channels.append(("telegram", lambda: _telegram(title, message)))
-    text = f"{title}\n\n{message[:700]}\n\n{URL}"
-    if WHATSAPP_PHONE and WHATSAPP_APIKEY:
-        channels.append(("whatsapp", lambda: _callmebot(
-            "whatsapp.php", {"phone": WHATSAPP_PHONE, "text": text, "apikey": WHATSAPP_APIKEY})))
-    if MESSENGER_APIKEY:
-        channels.append(("messenger", lambda: _callmebot(
-            "facebook/send.php", {"apikey": MESSENGER_APIKEY, "text": text})))
-    if not channels:
-        raise RuntimeError("Brak skonfigurowanych powiadomień (Pushover / ntfy / Telegram / WhatsApp / Messenger)")
-    # wszystkie kanały równolegle – żaden wolny kanał nie opóźnia pozostałych
-    from concurrent.futures import ThreadPoolExecutor
-
-    errors = []
-    with ThreadPoolExecutor(max_workers=len(channels)) as pool:
-        futures = {name: pool.submit(send) for name, send in channels}
-    for name, fut in futures.items():
-        if fut.exception():
-            errors.append(f"{name}: {fut.exception()}")
-            print(f"Powiadomienie {name} nie wyszło: {fut.exception()}", file=sys.stderr)
-    if len(errors) == len(channels):
-        raise RuntimeError("; ".join(errors))
 
 
 def take_screenshot(page, label: str) -> Path | None:
