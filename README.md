@@ -1,6 +1,7 @@
 # bcn-ticket-watcher
 
-Co 15 sekund sprawdza stronę transferu numerów na Hyundai Mitja Marató Barcelona 2027
+Co 15 sekund sprawdza strony z dorsalami na Hyundai Mitja Marató Barcelona 2027
+(oficjalny transfer na rpmsports.es oraz relaybib.com – lista `SITES` w `watcher.py`)
 i wysyła powiadomienie przez [ntfy](https://ntfy.sh), gdy treść strony się zmieni
 (np. pojawi się numer do odkupienia).
 

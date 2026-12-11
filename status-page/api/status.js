@@ -68,8 +68,9 @@ ${status.error ? "STATUS NIEZNANY" : available ? "BILETY DOSTĘPNE: TAK" : "BILE
 ${status.error ? `<p class="warn">Nie udało się odczytać statusu: ${esc(status.error)}</p>` : ""}
 ${stale && !status.error ? `<p class="warn">UWAGA: brak sprawdzeń od ponad 2 h – obserwator może nie działać.</p>` : ""}
 <p>Ostatnia zmiana: ${esc(status.changed_at || "–")}<br>Ostatnie sprawdzenie zapisane: ${esc(status.last_checked || "–")}</p>
-${lines ? `<p>Nowa treść na oficjalnej stronie:</p><ul>${lines}</ul>` : ""}
-<p>Oficjalna strona: <a id="official" href="${esc(status.url)}">${esc(status.url)}</a></p>
+${lines ? `<p>Dostępne teraz:</p><ul>${lines}</ul>` : ""}
+<p>${available ? "Dorsale są tutaj" : "Strona"}: <a id="official" href="${esc(status.url)}">${esc(status.url)}</a></p>
+${status.sites ? `<p>Obserwowane strony:</p><ul>${Object.entries(status.sites).map(([n, u]) => `<li>${esc(n)}: <a href="${esc(u)}">${esc(u)}</a></li>`).join("")}</ul>` : ""}
 <p><a href="https://github.com/${OWNER}/${REPO}/tree/${BRANCH}/screenshots">Zrzuty ekranu</a> · <a href="/api/status">JSON</a></p>
 </body></html>`);
 };

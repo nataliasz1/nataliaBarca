@@ -1,4 +1,4 @@
-"""Sprawdza co minutę stronę transferu numerów startowych i wysyła powiadomienie ntfy, gdy coś się zmieni."""
+"""Sprawdza co kilkanaście sekund strony z dorsalami i wysyła powiadomienie ntfy, gdy pojawi się nowy dorsal."""
 import hashlib
 import json
 import os
@@ -12,10 +12,32 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-URL = os.environ.get(
-    "WATCH_URL",
-    "https://inscripciones.rpmsports.es/es/evento/hyundai-mitja-marato-barcelona-by-brooks-2027/transfer-registration",
-)
+# Obserwowane strony.
+#   ticket_re – wzorzec linii, która oznacza jeden dorsal na liście (klucz = dopasowany tekst)
+#   markers   – przynajmniej jeden musi być w tekście; inaczej to strona błędu (np. Cloudflare), a nie lista
+SITES = [
+    {
+        "name": "rpmsports",
+        "url": "https://inscripciones.rpmsports.es/es/evento/hyundai-mitja-marato-barcelona-by-brooks-2027/transfer-registration",
+        "ticket_re": r"\bREF\d+\b",
+        "key": "match",  # dorsal identyfikowany numerem REF…
+        "markers": ["MarketPlace", "Dorsales disponibles"],
+    },
+    {
+        "name": "relaybib",
+        "url": "https://www.relaybib.com/en/races/mitja-marato-barcelona-2027",
+        # Struktura strony jeszcze nieznana: za ogłoszenie uznajemy linię z ceną w euro.
+        "ticket_re": r"(\d[\d.,]*\s?€|€\s?\d)",
+        "key": "line",  # dorsal identyfikowany całą linią
+        "markers": ["Mitja", "Barcelona"],
+    },
+]
+if os.environ.get("WATCH_URL"):  # do testów lokalnych: jedna strona o strukturze jak rpmsports
+    SITES = [dict(SITES[0], url=os.environ["WATCH_URL"])]
+if os.environ.get("SITES_JSON"):  # do testów: pełna lista stron
+    SITES = json.loads(os.environ["SITES_JSON"])
+
+MAIN_URL = SITES[0]["url"]
 NTFY_TOPIC = os.environ["NTFY_TOPIC"]
 NTFY_SERVER = os.environ.get("NTFY_SERVER", "https://ntfy.sh")
 INTERVAL = int(os.environ.get("INTERVAL_SECONDS", "60"))
@@ -24,17 +46,16 @@ STATE_FILE = Path(os.environ.get("STATE_FILE", "state/state.json"))
 SCREENSHOT_DIR = Path(os.environ.get("SCREENSHOT_DIR", "screenshots"))
 SAVE_TO_GIT = os.environ.get("SAVE_TO_GIT") == "1"  # na GitHub Actions: commituj zrzuty do repo
 LOG_DIR = Path(os.environ.get("LOG_DIR", "logs"))
-LOG_PUSH_EVERY = int(os.environ.get("LOG_PUSH_EVERY", "60"))  # co ile sprawdzeń wypchnąć log do repo
+LOG_PUSH_EVERY = int(os.environ.get("LOG_PUSH_EVERY", "60"))  # co ile rund wypchnąć log do repo
 STATUS_FILE = Path(os.environ.get("STATUS_FILE", "status.json"))  # czytany przez stronę na Vercelu
-ERROR_ALERT_AFTER = 10  # tyle nieudanych prób z rzędu = powiadomienie o błędzie
+ERROR_ALERT_AFTER = 10  # tyle nieudanych prób z rzędu (dla jednej strony) = powiadomienie o błędzie
 
 
-
-def notify(title: str, message: str, priority: str = "default", tags: str = "") -> None:
+def notify(title: str, message: str, priority: str = "default", tags: str = "", click: str = MAIN_URL) -> None:
     """Powiadomienie przez ntfy (tytuł i tagi w parametrach URL – omija problem z UTF-8 w nagłówkach)."""
     from urllib.parse import urlencode
 
-    qs = urlencode({"title": title, "priority": priority, "tags": tags, "click": URL})
+    qs = urlencode({"title": title, "priority": priority, "tags": tags, "click": click})
     urllib.request.urlopen(
         urllib.request.Request(f"{NTFY_SERVER}/{NTFY_TOPIC}?{qs}", data=message[:3500].encode("utf-8"), method="POST"),
         timeout=30,
@@ -45,7 +66,8 @@ def take_screenshot(page, label: str) -> Path | None:
     try:
         SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
         path = SCREENSHOT_DIR / f"{time.strftime('%Y-%m-%d_%H-%M-%S')}_{label}.png"
-        page.screenshot(path=str(path), full_page=True)
+        page.bring_to_front()  # zrzut karty w tle potrafi się zawiesić
+        page.screenshot(path=str(path), full_page=True, timeout=10_000)
         print("Zrzut ekranu:", path)
         return path
     except Exception as e:  # noqa: BLE001
@@ -74,7 +96,7 @@ def save_to_git(paths: list[Path], msg: str) -> None:
 
 
 def log(status: str) -> Path:
-    """Dopisuje linię do dziennego logu, np. logs/2026-12-08.log: '2026-12-08 14:03:01 | bez zmian'."""
+    """Dopisuje linię do dziennego logu, np. logs/2026-12-08.log: '2026-12-08 14:03:01 | [rpmsports] bez zmian'."""
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     path = LOG_DIR / f"{time.strftime('%Y-%m-%d')}.log"
     line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} | {status}"
@@ -84,9 +106,24 @@ def log(status: str) -> Path:
     return path
 
 
-def write_status(status: dict, **changes) -> None:
-    """Aktualizuje status.json – to, co pokazuje strona statusu na Vercelu."""
-    status.update(changes, last_checked=time.strftime("%Y-%m-%d %H:%M:%S"), url=URL)
+def write_status(status: dict, site_states: dict) -> None:
+    """Aktualizuje status.json – to, co pokazuje strona statusu na Vercelu (łącznie dla wszystkich stron)."""
+    lines, url = [], MAIN_URL
+    for site in SITES:
+        tickets = site_states.get(site["name"], {}).get("tickets") or {}
+        if tickets and url == MAIN_URL and not lines:
+            url = site["url"]  # link prowadzi do strony, na której są dorsale
+        lines += [f"[{site['name']}] {t}" for t in tickets.values()]
+    available = bool(lines)
+    if available != status.get("tickets_available") or lines != status.get("new_lines"):
+        status["changed_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    status.update(
+        tickets_available=available,
+        new_lines=lines[:20],
+        url=url,
+        sites={s["name"]: s["url"] for s in SITES},
+        last_checked=time.strftime("%Y-%m-%d %H:%M:%S"),
+    )
     STATUS_FILE.write_text(json.dumps(status, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
@@ -102,49 +139,111 @@ def normalize(text: str) -> str:
     return "\n".join(l for l in lines if l)
 
 
-def fetch_text(page) -> str:
-    page.goto(URL, wait_until="networkidle", timeout=60_000)
+def fetch_text(page, url: str) -> str:
+    page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+    try:
+        # dociągnij treść ładowaną przez JavaScript; niektóre strony nigdy nie są "idle" – wtedy nie czekamy dłużej
+        page.wait_for_load_state("networkidle", timeout=10_000)
+    except Exception:
+        pass
     # zamknij ewentualny baner cookies, żeby nie zaśmiecał tekstu
-    for label in ("Aceptar", "Accept", "Acepto"):
+    # (count() nie czeka – sprawdza tylko, czy przycisk jest, więc nie spowalnia każdego sprawdzenia)
+    for label in ("Aceptar", "Accept", "Acepto", "Accept all", "Aceptar todo"):
         try:
-            page.get_by_role("button", name=label).first.click(timeout=1500)
-            break
+            button = page.get_by_role("button", name=label, exact=True)
+            if button.count():
+                button.first.click(timeout=1000)
+                break
         except Exception:
             pass
     main = page.locator("main")
-    text = main.inner_text() if main.count() else page.locator("body").inner_text()
+    text = main.first.inner_text() if main.count() else page.locator("body").inner_text()
     return normalize(text)
-
-
-TICKET_RE = re.compile(r"\bREF\d+\b")
-PAGE_MARKERS = ("MarketPlace", "Dorsales disponibles")
 
 
 class BadPage(Exception):
     """Strona błędu (np. Cloudflare 520) zamiast listy dorsali – nie traktujemy tego jako zmiany."""
 
 
-def parse_tickets(text: str) -> dict:
-    if not any(m in text for m in PAGE_MARKERS):
+def parse_tickets(site: dict, text: str) -> dict:
+    if not any(m in text for m in site["markers"]):
         raise BadPage("strona bez listy dorsali: " + " ".join(text.splitlines()[:3])[:120])
+    pattern = re.compile(site["ticket_re"])
     tickets = {}
     for line in text.splitlines():
-        m = TICKET_RE.search(line)
+        m = pattern.search(line)
         if m:
-            tickets[m.group(0)] = line
+            tickets[m.group(0) if site["key"] == "match" else line] = line
     return tickets
 
 
 def load_state() -> dict:
     try:
-        return json.loads(STATE_FILE.read_text())
+        state = json.loads(STATE_FILE.read_text())
     except Exception:
-        return {}
+        return {"sites": {}}
+    if "sites" not in state:
+        # stan z wersji obserwującej tylko rpmsports
+        old = {k: state[k] for k in ("hash", "tickets") if k in state}
+        state = {"sites": {"rpmsports": old} if old else {}}
+    return state
 
 
 def save_state(state: dict) -> None:
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(json.dumps(state, ensure_ascii=False))
+
+
+def check_site(site: dict, page, st: dict, publish_status) -> None:
+    """Jedno sprawdzenie jednej strony. st = zapisany stan tej strony (modyfikowany na miejscu).
+    publish_status() zapisuje status.json i zwraca jego ścieżkę (do commita razem z alertem)."""
+    name = site["name"]
+    text = fetch_text(page, site["url"])
+    tickets = parse_tickets(site, text)
+    h = hashlib.sha256(text.encode()).hexdigest()
+    first = "tickets" not in st
+
+    if first:
+        # pierwsze sprawdzenie tej strony – zapisz stan bazowy (i zrzut, żeby było widać, jak wygląda strona)
+        shot = take_screenshot(page, f"{name}_start")
+        save_to_git([shot, log(f"[{name}] START – ogłoszeń/dorsali teraz: {len(tickets)}")],
+                    f"Zrzut ekranu: {name} – stan bazowy")
+        if tickets:
+            print("\n".join(tickets.values()))
+            try:
+                notify(f"Obserwator: {name} – na liście jest już {len(tickets)}",
+                       "\n".join(tickets.values())[:1200], tags="eyes", click=site["url"])
+            except Exception as e:  # noqa: BLE001
+                log(f"[{name}] BŁĄD POWIADOMIENIA: {str(e)[:150]}")
+        prev = tickets  # to, co już jest na starcie, nie jest nowe
+    else:
+        prev = st["tickets"]
+
+    appeared = {k: v for k, v in tickets.items() if k not in prev}
+    gone = {k: v for k, v in prev.items() if k not in tickets}
+
+    if appeared:
+        # najpierw alert (liczy się każda sekunda), potem zrzut i log
+        try:
+            notify(f"🎟️ Bilet dostępny – {name}!", "\n".join(appeared.values())[:1200],
+                   priority="urgent", tags="rotating_light", click=site["url"])
+        except Exception as e:  # noqa: BLE001
+            log(f"[{name}] BŁĄD POWIADOMIENIA: {str(e)[:150]}")
+    if appeared or gone:
+        shot = take_screenshot(page, f"{name}_" + ("BILETY" if appeared else "zniknal"))
+        parts = [f"NOWY BILET: {'; '.join(appeared.values())}" if appeared else "",
+                 f"zniknął: {'; '.join(gone)}" if gone else ""]
+        logfile = log(f"[{name}] ZMIANA – " + " | ".join(p for p in parts if p)[:250])
+        st.update(tickets=tickets, hash=h)  # status ma już widzieć nowy stan
+        save_to_git([shot, logfile, publish_status()], f"Zrzut ekranu: {name} – " + ("nowy bilet!" if appeared else "bilet zniknął"))
+    elif not first and h != st.get("hash"):
+        # inna zmiana na stronie (bez nowych dorsali) – tylko log i zrzut, bez alarmu
+        shot = take_screenshot(page, f"{name}_inna-zmiana")
+        save_to_git([shot, log(f"[{name}] zmiana strony bez nowych biletów")], f"Zrzut ekranu: {name} – inna zmiana")
+    elif not first:
+        log(f"[{name}] bez zmian")
+
+    st.update(tickets=tickets, hash=h, errors=0, error_alert_sent=False)
 
 
 def main() -> None:
@@ -156,7 +255,6 @@ def main() -> None:
     state = load_state()
     status = load_status()
     deadline = time.time() + RUN_MINUTES * 60 if RUN_MINUTES else None
-    errors = 0
 
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH") or None)
@@ -167,86 +265,39 @@ def main() -> None:
                 "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"
             ),
         )
-        page = ctx.new_page()
-        checks = 0
+        pages = {s["name"]: ctx.new_page() for s in SITES}  # każda strona we własnej karcie
+        rounds = 0
 
         try:
             while deadline is None or time.time() < deadline:
                 started = time.time()
-                try:
-                    text = fetch_text(page)
-                    tickets = parse_tickets(text)
-                    h = hashlib.sha256(text.encode()).hexdigest()
-                    errors = 0
-                    now = time.strftime("%Y-%m-%d %H:%M:%S")
-
-                    first = "tickets" not in state
-                    if first:
-                        # pierwsze uruchomienie (albo stan sprzed tej wersji) – zapisz stan bazowy
-                        if "hash" not in state:
+                for site in SITES:
+                    name = site["name"]
+                    st = state["sites"].setdefault(name, {})
+                    try:
+                        check_site(site, pages[name], st,
+                                   lambda: (write_status(status, state["sites"]), STATUS_FILE)[1])
+                    except Exception as e:  # noqa: BLE001
+                        st["errors"] = st.get("errors", 0) + 1
+                        log(f"[{name}] BŁĄD ({st['errors']} z rzędu): {str(e).splitlines()[0][:150]}")
+                        if st["errors"] >= ERROR_ALERT_AFTER and not st.get("error_alert_sent"):
                             try:
-                                notify("Obserwator biletów BCN uruchomiony",
-                                       f"Dostępnych dorsali teraz: {len(tickets)}", tags="eyes")
-                            except Exception as e:  # noqa: BLE001
-                                log(f"BŁĄD POWIADOMIENIA: {str(e)[:150]}")
-                        prev = {}
-                        log(f"START – dostępnych dorsali: {len(tickets)}")
-                    else:
-                        prev = state["tickets"]
-
-                    appeared = {k: v for k, v in tickets.items() if k not in prev}
-                    gone = {k: v for k, v in prev.items() if k not in tickets}
-
-                    if appeared:
-                        # najpierw alert (liczy się każda sekunda), potem zrzut i status
+                                notify(f"Obserwator biletów: błąd ({name})",
+                                       f"{st['errors']} nieudanych prób z rzędu:\n{e}", tags="x", click=site["url"])
+                                st["error_alert_sent"] = True
+                            except Exception:
+                                pass
                         try:
-                            notify(
-                                "🎟️ Bilet dostępny – BCN!",
-                                "\n".join(appeared.values())[:1200],
-                                priority="urgent",
-                                tags="rotating_light",
-                            )
-                        except Exception as e:  # noqa: BLE001
-                            log(f"BŁĄD POWIADOMIENIA: {str(e)[:150]}")
-                    if appeared or gone:
-                        write_status(status, tickets_available=bool(tickets), changed_at=now,
-                                     new_lines=list(tickets.values())[:20])
-                        shot = take_screenshot(page, "BILETY" if appeared else "zniknal")
-                        parts = [f"NOWY BILET: {'; '.join(appeared.values())}" if appeared else "",
-                                 f"zniknął: {', '.join(gone)}" if gone else ""]
-                        logfile = log("ZMIANA – " + " | ".join(p for p in parts if p)[:250])
-                        save_to_git([shot, STATUS_FILE, logfile],
-                                    "Zrzut ekranu: " + ("nowy bilet!" if appeared else "bilet zniknął"))
-                    elif not first and h != state.get("hash"):
-                        # inna zmiana na stronie (bez biletów) – tylko log i zrzut, bez alarmu
-                        write_status(status, tickets_available=bool(tickets), new_lines=list(tickets.values())[:20])
-                        shot = take_screenshot(page, "inna-zmiana")
-                        save_to_git([shot, log("zmiana strony bez nowych biletów")], "Zrzut ekranu: inna zmiana")
-                    else:
-                        log("bez zmian")
-                        write_status(status, tickets_available=bool(tickets), new_lines=list(tickets.values())[:20])
-
-                    state.update(hash=h, text=text, tickets=tickets, error_alert_sent=False)
-                    save_state(state)
-                except Exception as e:  # noqa: BLE001
-                    errors += 1
-                    log(f"BŁĄD ({errors} z rzędu): {str(e).splitlines()[0][:150]}")
-                    if errors >= ERROR_ALERT_AFTER and not state.get("error_alert_sent"):
-                        try:
-                            notify("Obserwator biletów BCN: błąd", f"{errors} nieudanych prób z rzędu:\n{e}", tags="x")
-                            state["error_alert_sent"] = True
-                            save_state(state)
+                            pages[name].close()
                         except Exception:
                             pass
-                    try:
-                        page.close()
-                    except Exception:
-                        pass
-                    page = ctx.new_page()
+                        pages[name] = ctx.new_page()
+                    save_state(state)
+                    write_status(status, state["sites"])
 
-                checks += 1
-                # po pierwszym sprawdzeniu od razu wyślij status (strona na Vercelu), potem co LOG_PUSH_EVERY sprawdzeń
-                if checks == 1 or checks % LOG_PUSH_EVERY == 0:
+                rounds += 1
+                # po pierwszej rundzie od razu wyślij status (strona na Vercelu), potem co LOG_PUSH_EVERY rund
+                if rounds == 1 or rounds % LOG_PUSH_EVERY == 0:
                     save_to_git([STATUS_FILE, *sorted(LOG_DIR.glob("*.log"))[-2:]], "Log sprawdzeń")
 
                 time.sleep(max(0, INTERVAL - (time.time() - started)))
