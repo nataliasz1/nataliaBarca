@@ -26,10 +26,11 @@ SITES = [
     {
         "name": "relaybib",
         "url": "https://www.relaybib.com/en/races/mitja-marato-barcelona-2027",
-        # Struktura strony jeszcze nieznana: za ogłoszenie uznajemy linię z ceną w euro.
-        "ticket_re": r"(\d[\d.,]*\s?€|€\s?\d)",
-        "key": "line",  # dorsal identyfikowany całą linią
-        "markers": ["Mitja", "Barcelona"],
+        # Nagłówek listy: "AVAILABLE ENTRIES (0)" – alarm, gdy liczba wzrośnie.
+        "count_re": r"AVAILABLE ENTRIES \((\d+)\)",
+        # fragment strony z ogłoszeniami (do treści powiadomienia)
+        "section": [r"AVAILABLE ENTRIES", r"TRANSFER QUESTIONS|TRANSFER RULES"],
+        "markers": ["AVAILABLE ENTRIES"],
     },
 ]
 if os.environ.get("WATCH_URL"):  # do testów lokalnych: jedna strona o strukturze jak rpmsports
@@ -166,14 +167,26 @@ class BadPage(Exception):
 
 
 def parse_tickets(site: dict, text: str) -> dict:
-    if not any(m in text for m in site["markers"]):
+    """Zwraca słownik {klucz: opis} – jeden wpis na dostępny dorsal/ogłoszenie."""
+    if not any(m.lower() in text.lower() for m in site["markers"]):
         raise BadPage("strona bez listy dorsali: " + " ".join(text.splitlines()[:3])[:120])
+    if "count_re" in site:
+        m = re.search(site["count_re"], text, re.I)
+        if not m:
+            raise BadPage("brak licznika ogłoszeń na stronie")
+        count = int(m.group(1))
+        summary = ""
+        if count:
+            start, end = site["section"]
+            sec = re.search(f"(?:{start})(.*?)(?:{end})", text, re.I | re.S)
+            summary = " · ".join((sec.group(1) if sec else "").split("\n"))[:600]
+        return {f"#{i + 1}": f"ogłoszeń: {count} – {summary}" for i in range(count)}
     pattern = re.compile(site["ticket_re"])
     tickets = {}
     for line in text.splitlines():
         m = pattern.search(line)
         if m:
-            tickets[m.group(0) if site["key"] == "match" else line] = line
+            tickets[m.group(0) if site.get("key", "match") == "match" else line] = line
     return tickets
 
 
@@ -212,7 +225,7 @@ def check_site(site: dict, page, st: dict, publish_status) -> None:
             print("\n".join(tickets.values()))
             try:
                 notify(f"Obserwator: {name} – na liście jest już {len(tickets)}",
-                       "\n".join(tickets.values())[:1200], tags="eyes", click=site["url"])
+                       "\n".join(dict.fromkeys(tickets.values()))[:1200], tags="eyes", click=site["url"])
             except Exception as e:  # noqa: BLE001
                 log(f"[{name}] BŁĄD POWIADOMIENIA: {str(e)[:150]}")
         prev = tickets  # to, co już jest na starcie, nie jest nowe
@@ -225,13 +238,13 @@ def check_site(site: dict, page, st: dict, publish_status) -> None:
     if appeared:
         # najpierw alert (liczy się każda sekunda), potem zrzut i log
         try:
-            notify(f"🎟️ Bilet dostępny – {name}!", "\n".join(appeared.values())[:1200],
+            notify(f"🎟️ Bilet dostępny – {name}!", "\n".join(dict.fromkeys(appeared.values()))[:1200],
                    priority="urgent", tags="rotating_light", click=site["url"])
         except Exception as e:  # noqa: BLE001
             log(f"[{name}] BŁĄD POWIADOMIENIA: {str(e)[:150]}")
     if appeared or gone:
         shot = take_screenshot(page, f"{name}_" + ("BILETY" if appeared else "zniknal"))
-        parts = [f"NOWY BILET: {'; '.join(appeared.values())}" if appeared else "",
+        parts = [f"NOWY BILET: {'; '.join(dict.fromkeys(appeared.values()))}" if appeared else "",
                  f"zniknął: {'; '.join(gone)}" if gone else ""]
         logfile = log(f"[{name}] ZMIANA – " + " | ".join(p for p in parts if p)[:250])
         st.update(tickets=tickets, hash=h)  # status ma już widzieć nowy stan
