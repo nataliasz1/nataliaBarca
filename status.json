@@ -1,10 +1,8 @@
 {
-  "tickets_available": true,
-  "changed_at": "2026-12-18 13:40:02",
-  "new_lines": [
-    "[rpmsports] REF44594 RACE ENTRY 50,00 € Detalle Solicitar"
-  ],
-  "last_checked": "2026-12-18 13:40:14",
+  "tickets_available": false,
+  "changed_at": "2026-12-18 13:40:18",
+  "new_lines": [],
+  "last_checked": "2026-12-18 13:40:18",
   "url": "https://inscripciones.rpmsports.es/es/evento/hyundai-mitja-marato-barcelona-by-brooks-2027/transfer-registration",
   "sites": {
     "rpmsports": "https://inscripciones.rpmsports.es/es/evento/hyundai-mitja-marato-barcelona-by-brooks-2027/transfer-registration",
