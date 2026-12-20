@@ -1,5 +1,8 @@
 # bcn-ticket-watcher
 
+> **WYŁĄCZONY.** Workflowy są w folderze `disabled/`. Żeby włączyć ponownie, przenieś je z powrotem
+> do `.github/workflows/` i uruchom „Watch tickets” → Run workflow.
+
 Co 15 sekund sprawdza strony z dorsalami na Hyundai Mitja Marató Barcelona 2027
 (oficjalny transfer na rpmsports.es oraz relaybib.com – lista `SITES` w `watcher.py`)
 i wysyła powiadomienie przez [ntfy](https://ntfy.sh), gdy treść strony się zmieni
